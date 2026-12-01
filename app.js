@@ -138,12 +138,42 @@ function invoiceDateLabel_(value) {
   var sheet = text.match(/^\w{3} (\w{3}) (\d{1,2}) (\d{4}) \d{2}:\d{2}/);
   return sheet ? Number(sheet[2]) + ' ' + sheet[1] + ' ' + sheet[3] : text;
 }
+var errorReturnFocus_;
+function dismissError_() {
+  var notice = $('#error-notice');
+  var restoreFocus = notice.contains(document.activeElement) && errorReturnFocus_ && errorReturnFocus_.isConnected;
+  notice.hidden = true;
+  if (restoreFocus) errorReturnFocus_.focus();
+  errorReturnFocus_ = null;
+}
+function showError_(title, message) {
+  var notice = $('#error-notice');
+  if (notice.hidden) {
+    errorReturnFocus_ = document.activeElement;
+    notice.hidden = false;
+  }
+  $('#error-notice-title').textContent = title;
+  var details = $('#error-notice-message');
+  details.textContent = message || 'Please try again.';
+  details.scrollTop = 0;
+  $('#error-notice-copy-status').textContent = '';
+  $('#toast').classList.remove('show');
+}
+function inlineError_(title, message, actions) {
+  return '<div class="error-panel inline-error"><div class="error-content" role="alert">' +
+    '<span class="error-icon">' + icon_('alert') + '</span><div class="error-text">' +
+    '<strong class="error-title">' + esc(title) + '</strong><p class="error-message">' +
+    esc(message || 'Please try again.') + '</p></div></div>' +
+    (actions ? '<div class="error-actions">' + actions + '</div>' : '') + '</div>';
+}
 function toast(msg, isErr) {
+  if (isErr) { showError_('Check the details', msg); return; }
+  dismissError_();
   var t = $('#toast');
   t.textContent = msg;
-  t.className = 'toast show' + (isErr ? ' err' : '');
+  t.className = 'toast show';
   clearTimeout(t._t);
-  t._t = setTimeout(function () { t.className = 'toast' + (isErr ? ' err' : ''); }, 3200);
+  t._t = setTimeout(function () { t.className = 'toast'; }, 3200);
 }
 function busy(show, text) {
   var b = $('#busy');
@@ -409,7 +439,7 @@ function renderSetup(app, retestOnly) {
       refreshData(true);
     }).catch(function (e) {
       busy(false);
-      toast('Connection failed: ' + e.message, true);
+      showError_('Connection failed', e.message);
     });
   };
 }
@@ -551,7 +581,7 @@ function refreshData(force) {
     if (force) toast('Data updated');
   }).catch(function (e) {
     state.online = false;
-    if (force) toast('Refresh failed: ' + e.message, true);
+    if (force) showError_('Refresh failed', e.message);
   }).finally(function () {
     state._refreshing = false;
     renderTop();
@@ -942,7 +972,7 @@ function deleteCustomerFromApp_(customer) {
     refreshData(false);
   }).catch(function (err) {
     busy(false);
-    toast('Could not delete customer: ' + err.message, true);
+    showError_('Could not move customer to Bin', err.message);
   });
 }
 
@@ -1077,7 +1107,7 @@ function renderPaymentEdit(app, params) {
       refreshData(false);
     }).catch(function (e) {
       busy(false);
-      toast('Update failed: ' + e.message, true);
+      showError_('Payment update failed', e.message);
     });
   };
 }
@@ -1116,13 +1146,15 @@ function renderBillEdit(app, params) {
     '<div style="height:20px"></div></div></div>';
   $('#bk').onclick = back;
 
+  var editBody = $('#ebbody', app);
   api('bill_edit_prefill', { customer: c.name, invoice_no: inv.invoice_no })
     .then(function (pf) {
+      if (!editBody.isConnected) return;
       if (!pf || pf.ok === false) throw new Error('no prefill');
       var latestNote = pf.is_latest
         ? '<div class="card notice"><div class="meta-line">Editing the <b>latest invoice</b> updates the customer document, archived PDF and renewal expiry.</div></div>'
         : '<div class="card notice"><div class="meta-line">Editing this <b>older invoice</b> replaces its archived PDF. Use the billing period shown on the current PDF.</div></div>';
-      $('#ebbody').innerHTML =
+      editBody.innerHTML =
         latestNote +
         '<div class="card"><h3 class="form-section">Invoice details</h3>' +
         '<div class="field"><label for="e_inv">Invoice no (fixed)</label><input id="e_inv" value="' + esc(inv.invoice_no) + '" disabled></div>' +
@@ -1227,13 +1259,12 @@ function renderBillEdit(app, params) {
           refreshData(false);
         }).catch(function (e) {
           busy(false);
-          toast('Edit failed: ' + e.message, true);
+          showError_('Invoice edit failed', e.message);
         });
       };
     })
     .catch(function (e) {
-      $('#ebbody').innerHTML = '<div class="empty"><div class="big">⚠️</div>' +
-        esc(e.message) + '</div>';
+      if (editBody.isConnected) editBody.innerHTML = inlineError_('Could not load the invoice', e.message);
     });
 }
 
@@ -1393,7 +1424,7 @@ function renderAddCustomer(app) {
       refreshData(false);
     }).catch(function (e) {
       busy(false);
-      toast('Onboarding failed: ' + e.message, true);
+      showError_('Could not create the customer', e.message);
     });
   };
 }
@@ -1566,18 +1597,15 @@ function drawBillForm_(app, c, defDesc, defUserId) {
       invoice_date: invDate
     }).then(function (res) {
       busy(false);
-      if (res.sheet_updated === false) {
-        toast('PDF archived — but sheet update FAILED', true);
-      } else {
-        toast('Billed ✓ ' + res.invoice_no);
-      }
+      if (res.sheet_updated === false) dismissError_();
+      else toast('Billed ✓ ' + res.invoice_no);
       go(renderBillSuccess, { result: res });
       refreshData(false);
     }).catch(function (e) {
       busy(false);
       btn.disabled = false;
       btn.textContent = 'Create bill & advance expiry';
-      toast('Bill failed: ' + e.message, true);
+      showError_('Renewal bill failed', e.message);
     });
   };
 }
@@ -1609,9 +1637,9 @@ function renderBillSuccess(app, params) {
     (r.pdf_settled === false ? '<div class="small" style="color:#b26a00;margin-top:8px">⚠ Google\'s PDF render cache was stale — the archived PDF will be replaced with the correct one within a few minutes automatically. Re-open it after ~3 min.</div>' : '') +
     (r.pdf_file ? '<div class="line" style="display:flex;justify-content:space-between;padding:4px 0"><span class="meta-line">Archived on Drive</span><b style="word-break:break-all;text-align:right">' + esc(r.pdf_file) + '</b></div>' : '') +
     '</div>' +
-    (r.sheet_updated === false
-      ? '<div class="card" style="background:var(--danger-soft);border-color:#fecaca"><div class="meta-line" style="color:var(--danger)"><b>⚠ PDF was generated and archived, but the sheet was NOT updated:</b><br>' + esc(r.sheet_error || 'unknown error') + '<br><br><b>Fix:</b> open this customer and bill again — the same invoice number will be reused and the sheet will be updated then.</div></div>'
-      : '') +
+    (r.sheet_updated === false ? inlineError_('Sheet update failed',
+      'The PDF was archived, but the sheet update did not complete. Check GST RECORDS before retrying.' +
+      (r.sheet_error ? '\n\n' + r.sheet_error : '')) : '') +
     '<div class="btn-row"><button class="btn" id="viewPdf">View PDF</button>' +
     '<button class="btn" id="sharePdf">Share PDF</button></div>' +
     '<div class="btn-row"><button class="btn primary" id="savePdf">Download PDF</button></div>' +
@@ -1634,11 +1662,13 @@ function openPdfViewer(invoiceNo, presetB64, presetName) {
       '<div id="pdfarea"><div class="wrap"><div class="empty"><span class="loading-spinner" aria-hidden="true"></span><div>Loading PDF from Drive…</div></div></div></div>' +
       '</div>';
     $('#bk').onclick = back;
+    var area = $('#pdfarea', app);
 
     function show(b64) {
+      if (!area.isConnected) return;
       var blob = b64ToBlob(b64);
       var name = p.presetName || (p.invoiceNo.replace(/[\\/]/g, '-') + '.pdf');
-      $('#pdfarea').innerHTML =
+      area.innerHTML =
         '<div class="pdf-zoom-toolbar" role="group" aria-label="PDF zoom controls">' +
         '<button class="pdf-zoom-btn" id="pdfZoomOut" type="button" aria-label="Zoom out" title="Zoom out">−</button>' +
         '<span class="pdf-zoom-value" id="pdfZoomValue" aria-live="polite">100%</span>' +
@@ -1665,12 +1695,12 @@ function openPdfViewer(invoiceNo, presetB64, presetName) {
         zoomBusy = true;
         updateZoomControls_();
         renderPdfPages_(blob, pagesContainer, zoomLevel).then(function (pdfJsUsed) {
-          if (!pdfJsUsed) {
+          if (!pdfJsUsed && area.isConnected) {
             // Native browser PDF viewer has its own zoom controls.
             $('.pdf-zoom-toolbar').classList.add('hidden');
           }
         }).catch(function (err) {
-          toast('Could not render PDF: ' + (err && err.message ? err.message : 'unknown error'), true);
+          if (area.isConnected) showError_('Could not render the PDF', err.message);
         }).finally(function () {
           zoomBusy = false;
           updateZoomControls_();
@@ -1702,8 +1732,10 @@ function openPdfViewer(invoiceNo, presetB64, presetName) {
       show(res.pdf_base64);
     }).catch(function (e) {
       busy(false);
-      $('#pdfarea').innerHTML = '<div class="wrap"><div class="empty"><div class="big">⚠️</div>' +
-        esc(e.message) + '<br><br><button class="btn" onclick="history.back()">Go back</button></div></div>';
+      if (!area.isConnected) return;
+      area.innerHTML = '<div class="wrap">' + inlineError_('Could not load the PDF', e.message,
+        '<button type="button" class="btn small" id="pdf-error-back">Go back</button>') + '</div>';
+      $('#pdf-error-back', area).onclick = back;
     });
   }, { invoiceNo: invoiceNo, presetB64: presetB64 || null, presetName: presetName || null });
 }
@@ -1842,7 +1874,7 @@ function renderBinTab(body) {
           refreshData(false);       // refreshData re-renders the current Bin tab
         }).catch(function (err) {
           busy(false);
-          toast('Restore failed: ' + err.message, true);
+          showError_('Could not restore the customer', err.message);
         });
       };
     });
@@ -1862,14 +1894,15 @@ function renderBinTab(body) {
           renderBinTab(body);
         }).catch(function (err) {
           busy(false);
-          toast('Permanent deletion failed: ' + err.message, true);
+          showError_('Permanent deletion failed', err.message);
         });
       };
     });
   }).catch(function (err) {
-    body.innerHTML = '<div class="wrap"><div class="card"><div class="meta-line" style="color:var(--danger)">Could not load Bin: ' +
-      esc(err.message) + '</div><button class="btn" id="retryBin">Retry</button></div></div>';
-    $('#retryBin').onclick = function () { renderBinTab(body); };
+    if (!body.isConnected) return;
+    body.innerHTML = '<div class="wrap">' + inlineError_('Could not load the Bin', err.message,
+      '<button type="button" class="btn small" id="retryBin">Retry</button>') + '</div>';
+    $('#retryBin', body).onclick = function () { renderBinTab(body); };
   });
 }
 
@@ -1906,7 +1939,7 @@ function renderSettings(body) {
   $('#s_test').onclick = function () {
     busy(true, 'Testing…');
     api('ping').then(function () { busy(false); toast('Server OK ✓'); })
-      .catch(function (e) { busy(false); toast('Failed: ' + e.message, true); });
+      .catch(function (e) { busy(false); showError_('Connection test failed', e.message); });
   };
   $('#s_reconf').onclick = function () { stack = [{ fn: renderSetup }]; renderTop(); };
   $('#s_refresh').onclick = function () { refreshData(true); };
@@ -1929,7 +1962,7 @@ function renderSettings(body) {
       })
       .catch(function (e) {
         busy(false);
-        toast('Could not save template: ' + e.message, true);
+        showError_('Could not save the template', e.message);
       });
   };
   if (state.deferredInstall) {
@@ -1943,6 +1976,25 @@ function renderSettings(body) {
 }
 
 /* ------------------------------------------------------------------ boot */
+$('#error-notice-icon').innerHTML = icon_('alert');
+$('#error-notice-dismiss').innerHTML = icon_('close');
+$('#error-notice-dismiss').onclick = dismissError_;
+$('#error-notice').onkeydown = function (event) {
+  if (event.key === 'Escape') dismissError_();
+};
+$('#error-notice-copy').onclick = async function () {
+  var feedback = $('#error-notice-copy-status');
+  var title = $('#error-notice-title').textContent;
+  var message = $('#error-notice-message').textContent;
+  var copied = false;
+  try {
+    await navigator.clipboard.writeText(title + '\n' + message);
+    copied = true;
+  } catch (err) { /* browser clipboard unavailable */ }
+  if (!$('#error-notice').hidden && $('#error-notice-message').textContent === message) {
+    feedback.textContent = copied ? 'Copied to clipboard' : 'Select the message to copy it';
+  }
+};
 window.addEventListener('beforeinstallprompt', function (e) {
   e.preventDefault();
   state.deferredInstall = e;

@@ -331,7 +331,48 @@ button svg, .brand svg { display: block; width: 20px; height: 20px; flex: none; 
   transition: all .25s; z-index: 99; max-width: 86vw; text-align: center;
 }
 .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
-.toast.err { background: var(--danger); }
+
+.error-panel {
+  background: #fff7f8; color: var(--ink); border: 1px solid #ebc2cd;
+  border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow);
+}
+.error-notice {
+  position: fixed; inset-inline-end: 14px; bottom: calc(16px + env(safe-area-inset-bottom));
+  z-index: 101; width: min(460px, calc(100% - 28px));
+  border-inline-start: 4px solid var(--danger); box-shadow: 0 9px 28px rgba(52, 30, 54, .19);
+  animation: reveal-error-notice 180ms ease-out;
+}
+.error-notice[hidden] { display: none; }
+#app:has(.nav) ~ .error-notice { bottom: calc(var(--nav-h) + 14px + env(safe-area-inset-bottom)); }
+@keyframes reveal-error-notice {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.error-notice-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px; }
+.error-content { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; }
+.error-icon {
+  display: grid; place-items: center; width: 34px; height: 34px;
+  border-radius: 9px; background: var(--danger-soft); color: var(--danger);
+}
+.error-icon svg { width: 19px; height: 19px; }
+.error-title { display: block; margin-top: 2px; font-size: 15px; color: var(--danger); overflow-wrap: anywhere; }
+.error-message {
+  margin: 4px 0 0; color: var(--ink); font-size: 14px; line-height: 1.45;
+  white-space: pre-wrap; overflow-wrap: anywhere; user-select: text;
+}
+.error-notice .error-message { max-height: min(36dvh, 260px); overflow-y: auto; overscroll-behavior: contain; }
+.error-message:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.error-dismiss {
+  display: grid; place-items: center; width: 44px; height: 44px; padding: 0;
+  border: 0; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer;
+}
+.error-dismiss svg { width: 18px; height: 18px; }
+.error-dismiss:hover { background: var(--danger-soft); color: var(--danger); }
+.error-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 10px 0 0 44px; }
+.error-actions .btn { background: var(--card); border-color: var(--border); }
+.error-actions .btn:hover { background: var(--accent-soft); }
+.inline-error { margin-bottom: 12px; }
+
 .busy {
   position: fixed; inset: 0; z-index: 90; background: rgba(17,24,39,.55);
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; color: #fff;
@@ -466,6 +507,7 @@ button svg, .brand svg { display: block; width: 20px; height: 20px; flex: none; 
   .section-title { margin-top: 24px; }
   .overlay { --overlay-header: 73px; }
   .toast { bottom: 26px; }
+  .error-notice, #app:has(.nav) ~ .error-notice { bottom: 24px; inset-inline-end: 24px; }
 }
 
 @media (max-width: 520px) {
@@ -493,5 +535,6 @@ button svg, .brand svg { display: block; width: 20px; height: 20px; flex: none; 
 @media (prefers-reduced-motion: reduce) {
   .toast, .invoice-toggle-icon svg { transition: none; }
   .invoice-disclosure[open] .invoice-actions { animation: none; }
+  .error-notice { animation: none; }
   .spin svg, .loading-spinner, .mini-spinner, .busy .spinner { animation-duration: 2s; }
 }

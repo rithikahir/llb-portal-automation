@@ -17,6 +17,22 @@
 <body>
 <div id="app"></div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<aside id="error-notice" class="error-panel error-notice" aria-label="Error notification" hidden>
+  <div class="error-notice-header">
+    <div class="error-content" role="alert">
+      <span class="error-icon" id="error-notice-icon"></span>
+      <div class="error-text">
+        <strong class="error-title" id="error-notice-title"></strong>
+        <p class="error-message" id="error-notice-message" tabindex="0"></p>
+      </div>
+    </div>
+    <button type="button" class="error-dismiss" id="error-notice-dismiss" aria-label="Dismiss error"></button>
+  </div>
+  <div class="error-actions">
+    <button type="button" class="btn small" id="error-notice-copy">Copy details</button>
+    <span class="small" id="error-notice-copy-status" role="status"></span>
+  </div>
+</aside>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script src="app.js"></script>
 </body>
