@@ -1008,20 +1008,21 @@ function invoiceCard_(inv) {
   var number = esc(inv.invoice_no);
   var date = invoiceDateLabel_(inv.invoice_date);
   var paymentDate = invoiceDateLabel_(inv.payment_date);
-  return '<article class="card inv">' +
-    '<div class="invoice-body"><div class="invoice-header">' +
-    '<div class="invoice-identity"><span class="invoice-icon">' + icon_('invoice') + '</span>' +
-    '<div class="grow"><h3 class="invoice-no">' + number + '</h3>' +
-    (date ? '<p class="invoice-meta">' + icon_('calendar') + esc(date) + '</p>' : '') + '</div></div>' +
-    '<div class="invoice-totals"><strong class="amount">' + money(inv.total) + '</strong>' +
-    paymentBadge_(inv.status) + '</div></div>' +
-    (inv.desc ? '<p class="invoice-service">' + esc(inv.desc) + '</p>' : '') +
-    (paymentDate ? '<p class="invoice-meta invoice-paid">Paid on ' + esc(paymentDate) + '</p>' : '') +
-    '</div><div class="invoice-actions" role="group" aria-label="Actions for invoice ' + number + '">' +
+  return '<article class="card inv"><details class="invoice-disclosure" name="invoice-history">' +
+    '<summary class="invoice-body"><span class="invoice-header">' +
+    '<span class="invoice-identity"><span class="invoice-icon">' + icon_('invoice') + '</span>' +
+    '<span class="grow"><strong class="invoice-no">' + number + '</strong>' +
+    (date ? '<span class="invoice-meta">' + icon_('calendar') + esc(date) + '</span>' : '') + '</span></span>' +
+    '<span class="invoice-totals"><strong class="amount">' + money(inv.total) + '</strong>' +
+    paymentBadge_(inv.status) + '</span>' +
+    '<span class="invoice-toggle-icon">' + icon_('chevron') + '</span></span>' +
+    (inv.desc ? '<span class="invoice-service">' + esc(inv.desc) + '</span>' : '') +
+    (paymentDate ? '<span class="invoice-meta invoice-paid">Paid on ' + esc(paymentDate) + '</span>' : '') +
+    '</summary><div class="invoice-actions" role="group" aria-label="Actions for invoice ' + number + '">' +
     '<button type="button" class="invoice-action" data-invoice-action="pdf" data-inv="' + number + '">' + icon_('invoice') + 'PDF</button>' +
     '<button type="button" class="invoice-action" data-invoice-action="payment" data-inv="' + number + '">' + icon_('wallet') + 'Payment</button>' +
     '<button type="button" class="invoice-action" data-invoice-action="edit" data-inv="' + number + '">' + icon_('edit') + 'Edit</button>' +
-    '</div></article>';
+    '</div></details></article>';
 }
 
 /* --------------------------------------------------------------- BILLING */
