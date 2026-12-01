@@ -26,6 +26,42 @@ var state = {
 /* ------------------------------------------------------------------ utils */
 function $(sel, el) { return (el || document).querySelector(sel); }
 function $all(sel, el) { return Array.prototype.slice.call((el || document).querySelectorAll(sel)); }
+var ICONS = {
+  dashboard: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  customers: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m20 0v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/><circle cx="9" cy="7" r="4"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18m-12 6h6"/>',
+  trash: '<path d="M3 6h18M9 6V3h6v3m4 0-1 14H6L5 6m5 4v6m4-6v6"/>',
+  settings: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="var(--icon-surface, white)"/><circle cx="15" cy="12" r="2" fill="var(--icon-surface, white)"/><circle cx="10" cy="18" r="2" fill="var(--icon-surface, white)"/>',
+  invoice: '<path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21V3Zm4 5h6m-6 4h6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  refresh: '<path d="M20 7v5h-5m4.4-1A8 8 0 1 0 20 15"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/>',
+  chevron: '<path d="m9 6 6 6-6 6"/>',
+  back: '<path d="m12 5-7 7 7 7M5 12h14"/>',
+  renewal: '<path d="M19 8a8 8 0 0 0-13-2L4 8m0-4v4h4m-3 8a8 8 0 0 0 13 2l2-2m0 4v-4h-4"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 8v4m0 4h.01"/>',
+  wallet: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/>',
+  trend: '<path d="m3 17 6-6 4 4 7-8m-5 0h5v5"/>',
+  check: '<path d="m5 12 4 4L19 6"/>',
+  close: '<path d="m6 6 12 12M18 6 6 18"/>',
+  minus: '<path d="M6 12h12"/>',
+  edit: '<path d="m13 6 5 5M4 20l5-.8L20 8l-4-4L5 15l-1 5Z"/>'
+};
+
+function icon_(name) {
+  return '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+    ICONS[name] + '</svg>';
+}
+
+function brand_() {
+  return '<div class="brand"><span class="brand-mark">' + icon_('invoice') + '</span>' +
+    '<div><strong>GST Bill Manager</strong><span>Shreeganesh Telecom</span></div></div>';
+}
+
+function backButton_() {
+  return '<button class="back" id="bk" aria-label="Go back">' + icon_('back') + '</button>';
+}
 function esc(s) {
   return String(s === null || s === undefined ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -49,20 +85,28 @@ function daysLeft(iso) {
   var d2 = new Date(+e[0], +e[1] - 1, +e[2]);
   return Math.round((d2 - d1) / 86400000);
 }
-function chipFor(iso) {
-  var d = daysLeft(iso);
-  if (d === null) return '<span class="chip grey">no date</span>';
-  if (d < 0) return '<span class="chip red">EXPIRED ' + (-d) + 'd ago</span>';
-  if (d === 0) return '<span class="chip red">EXPIRES TODAY</span>';
-  if (d <= 7) return '<span class="chip amber">in ' + d + 'd</span>';
-  if (d <= 30) return '<span class="chip green">in ' + d + 'd</span>';
-  return '<span class="chip green">in ' + d + 'd</span>';
+function badge_(label, tone, icon) {
+  return '<span class="badge badge--' + tone + '">' +
+    (icon ? icon_(icon) : '') + '<span>' + esc(label) + '</span></span>';
 }
-function statusChip(s) {
-  s = String(s || '').toLowerCase();
-  if (s.indexOf('paid') >= 0 && s.indexOf('un') < 0) return '<span class="chip green">Paid</span>';
-  if (s.indexOf('pending') >= 0) return '<span class="chip amber">Pending</span>';
-  return '<span class="chip grey">' + esc(s || '—') + '</span>';
+function expiryBadge_(iso) {
+  var d = daysLeft(iso);
+  if (d === null || !Number.isFinite(d)) return badge_('No expiry', 'neutral', 'minus');
+  if (d < 0) return badge_('Expired · ' + (-d) + 'd ago', 'critical', 'alert');
+  if (d === 0) return badge_('Due today', 'critical', 'clock');
+  return badge_('Due in ' + d + (d === 1 ? ' day' : ' days'), d <= 7 ? 'attention' : 'info', 'calendar');
+}
+function paymentBadge_(status) {
+  var label = String(status || '').trim();
+  switch (label.toLowerCase()) {
+    case 'paid': return badge_('Paid', 'positive', 'check');
+    case 'pending': return badge_('Pending', 'attention', 'clock');
+    case 'unpaid': return badge_('Unpaid', 'critical', 'alert');
+    case 'partially paid': return badge_('Partially paid', 'attention', 'wallet');
+    case 'cancelled':
+    case 'canceled': return badge_('Cancelled', 'neutral', 'close');
+    default: return badge_(label || 'Status unavailable', 'neutral', 'minus');
+  }
 }
 /** "1 Year" -> 12, "6 Months" -> 6 (mirror of server parseDuration_) */
 function parseDurationText(text) {
@@ -71,7 +115,7 @@ function parseDurationText(text) {
   var n = parseInt(m[1], 10);
   return n && /^year/i.test(m[2]) ? n * 12 : n;
 }
-/** period end = (expire+1day advanced by months) - 1 day, clamped like server */
+/** Advance the start by the selected months, clamp it, then subtract a day. */
 function periodEndISO(startISO, months) {
   var p = startISO.split('-');
   var start = new Date(+p[0], +p[1] - 1, +p[2]);
@@ -85,6 +129,14 @@ function isoToDMY(iso) {
   if (!iso) return '—';
   var p = iso.split('-');
   return p[2] + '/' + p[1] + '/' + p[0];
+}
+function invoiceDateLabel_(value) {
+  var text = String(value || '').trim();
+  var iso = text.match(/^(\d{4}-\d{2}-\d{2})[T ]\d{2}:\d{2}/);
+  if (iso) return isoToDMY(iso[1]);
+  // Sheets date cells can arrive as "Mon Nov 30 2026 00:00:00 GMT+0530 (...)".
+  var sheet = text.match(/^\w{3} (\w{3}) (\d{1,2}) (\d{4}) \d{2}:\d{2}/);
+  return sheet ? Number(sheet[2]) + ' ' + sheet[1] + ' ' + sheet[3] : text;
 }
 function toast(msg, isErr) {
   var t = $('#toast');
@@ -328,13 +380,11 @@ function renderTop() {
 /* ------------------------------------------------------- setup / connect */
 function renderSetup(app, retestOnly) {
   app.innerHTML =
-    '<div class="hdr"><div class="hdr-row"><h1>📱 GST Bill Manager</h1></div>' +
-    '<div class="sub">Connect to your GST sheet</div></div>' +
-    '<div class="wrap">' +
-    '<div class="card">' +
-    '<div class="field"><label>Apps Script Web App URL (…/exec)</label>' +
+    '<div class="setup wrap">' + brand_() +
+    '<div class="card"><h1>Connect to your GST sheet</h1>' +
+    '<div class="field"><label for="c_url">Apps Script Web App URL (…/exec)</label>' +
     '<input id="c_url" type="url" placeholder="https://script.google.com/macros/s/…/exec" value="' + esc(state.cfg ? state.cfg.url : '') + '"></div>' +
-    '<div class="field"><label>Shared secret</label>' +
+    '<div class="field"><label for="c_secret">Shared secret</label>' +
     '<input id="c_secret" type="password" placeholder="appscript_secret" value="' + esc(state.cfg ? state.cfg.secret : '') + '"></div>' +
     '<button class="btn primary" id="c_save">Connect</button>' +
     '</div>' +
@@ -380,8 +430,7 @@ var TABS = { today: 'Home', customers: 'Customers', expiries: 'Expiries', bin: '
  * Types with no customers are hidden automatically.
  * ------------------------------------------------------------------------ */
 var BILL_TYPES = [
-  { id: 'gst', label: 'GST Bills', icon: '🧾', accent: '#4338ca' }
-  // e.g. { id: 'shreeganesh_enterprises', label: 'Shreeganesh Enterprises', icon: '🏢', accent: '#0f766e' }
+  { id: 'gst', label: 'GST Bills', icon: 'invoice' }
 ];
 function billTypeKey_(c) {
   var raw = String((c && c.bill_type) || 'GST').trim();
@@ -391,7 +440,7 @@ function billTypeMeta_(id) {
   for (var i = 0; i < BILL_TYPES.length; i++) if (BILL_TYPES[i].id === id) return BILL_TYPES[i];
   var label = String(id || 'other').replace(/_/g, ' ')
     .replace(/\b\w/g, function (m) { return m.toUpperCase(); });
-  return { id: id || 'other', label: label, icon: '📄', accent: '#6b7280' };
+  return { id: id || 'other', label: label, icon: 'invoice' };
 }
 function billTypesPresent_(cs) {
   var seen = {}, order = [];
@@ -408,9 +457,9 @@ function billTypesPresent_(cs) {
   });
   return order.map(billTypeMeta_);
 }
-function typeChip_(c) {
+function billTypeBadge_(c) {
   var t = billTypeMeta_(billTypeKey_(c));
-  return '<span class="chip blue">' + t.icon + ' ' + esc(t.label) + '</span>';
+  return badge_(t.label, 'info', t.icon);
 }
 
 /* navigation helpers used by the dashboard tiles / bill-type cards */
@@ -430,22 +479,23 @@ function goCustomers_(opts) {
 function renderTab(app, params) {
   var tab = params.tab;
   app.innerHTML =
-    '<div class="hdr"><div class="hdr-row">' +
-    '<h1>' + (tab === 'today' ? 'Dashboard' : TABS[tab]) + '</h1>' +
-    '<span style="display:flex;gap:8px;align-items:center">' +
-    '<button class="iconbtn" id="addcust" title="Add customer" style="width:34px;height:34px;font-size:20px;line-height:1">＋</button>' +
-    '<button class="iconbtn' + (state._refreshing ? ' spin' : '') + '" id="refresh" title="Refresh">' + svgRefresh() + '</button>' +
-    '</span>' +
-    '</div><div class="sub" id="hdrsub">' + hdrSub(tab) + '</div></div>' +
-    (state.online ? '' : '<div class="banner">⚠ Offline — showing last saved data</div>') +
-    '<div id="tabbody"></div>' +
-    '<nav class="nav">' +
-    navBtn('today', '🏠', 'Home', tab, '') +
-    navBtn('customers', '👥', 'Customers', tab) +
-    navBtn('expiries', '⏳', 'Expiries', tab) +
-    navBtn('bin', '🗑️', 'Bin', tab) +
-    navBtn('settings', '⚙️', 'Settings', tab) +
-    '</nav>';
+    '<div class="workspace"><aside class="sidebar">' + brand_() +
+    '<nav class="nav" aria-label="Main navigation">' +
+    navBtn('today', 'dashboard', 'Home', tab) +
+    navBtn('customers', 'customers', 'Customers', tab) +
+    navBtn('expiries', 'calendar', 'Expiries', tab) +
+    navBtn('bin', 'trash', 'Bin', tab) +
+    navBtn('settings', 'settings', 'Settings', tab) +
+    '</nav></aside>' +
+    '<main class="main-panel"><header class="hdr"><div class="hdr-row">' +
+    '<div><h1>' + (tab === 'today' ? 'Dashboard' : TABS[tab]) + '</h1>' +
+    '<div class="sub">' + hdrSub(tab) + '</div></div>' +
+    '<div class="header-actions">' +
+    '<button class="iconbtn' + (state._refreshing ? ' spin' : '') + '" id="refresh" title="Refresh data" aria-label="Refresh data">' + icon_('refresh') + '</button>' +
+    '<button class="btn primary" id="addcust">' + icon_('plus') + '<span>Add customer</span></button>' +
+    '</div></div></header>' +
+    (state.online ? '' : '<div class="banner" role="status">' + icon_('alert') + 'Offline · showing last saved data</div>') +
+    '<div id="tabbody"></div></main></div>';
   $('#refresh').onclick = function () { refreshData(true); };
   $('#addcust').onclick = function () { go(renderAddCustomer, {}); };
   $all('.nav button').forEach(function (b) {
@@ -470,24 +520,19 @@ function renderTab(app, params) {
   else if (tab === 'bin') renderBinTab(body);
   else renderSettings(body);
 }
-function navBtn(tab, icon, label, active, extra) {
-  return '<button data-tab="' + tab + '" class="' + (tab === active ? 'active' : '') + '">' +
-    '<span class="ni">' + icon + '</span>' + label + (extra || '') + '</button>';
+function navBtn(tab, icon, label, active) {
+  return '<button data-tab="' + tab + '"' + (tab === active ? ' class="active" aria-current="page"' : '') + '>' +
+    '<span class="ni">' + icon_(icon) + '</span><span>' + label + '</span></button>';
 }
 function hdrSub(tab) {
-  if (!state.data) return 'Not loaded yet';
-  var cs = state.data.customers;
-  var s = dashboardStats_(cs);
-  var when = state.savedAt ? new Date(state.savedAt).toLocaleString() : '';
-  if (tab === 'bin') return 'Deleted customers · restore or permanently delete';
-  if (tab === 'today') {
-    return s.total + ' customers · ' + s.renewals + ' renewals · ' + s.overdue + ' overdue' +
-      (when ? ' · ' + when : '');
-  }
-  return cs.length + ' customers' + (when ? ' · updated ' + when : '');
-}
-function svgRefresh() {
-  return '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>';
+  if (tab === 'bin') return 'Deleted customer records';
+  if (tab === 'settings') return 'Connection and invoice template';
+  if (tab === 'expiries') return 'Renewal schedule';
+  if (tab === 'customers' && state.data) return state.data.customers.length + ' customers';
+  if (!state.savedAt) return state._refreshing ? 'Loading billing data…' : 'Billing overview';
+  var when = new Date(state.savedAt);
+  return 'Updated ' + when.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) + ' · ' +
+    when.toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
 }
 
 /* ------------------------------------------------------------ data refresh */
@@ -497,12 +542,13 @@ function refreshData(force) {
   state._refreshing = true;
   var btn = $('#refresh');
   if (btn) btn.className = 'iconbtn spin';
+  if (!state.data && $('#loadDashboard')) renderDashboard($('#tabbody'));
   api('list_all').then(function (d) {
     state.data = d;
     state.savedAt = Date.now();
     state.online = true;
     saveCache();
-    toast('Updated ✓');
+    if (force) toast('Data updated');
   }).catch(function (e) {
     state.online = false;
     if (force) toast('Refresh failed: ' + e.message, true);
@@ -516,18 +562,23 @@ function refreshData(force) {
 function customerCard(c, opts) {
   opts = opts || {};
   var last = c.last_invoice;
-  return '<div class="card tap" data-name="' + esc(c.name) + '">' +
-    '<div class="row-flex">' +
+  return '<button class="card tap customer-record" data-name="' + esc(c.name) + '">' +
+    '<div class="row-flex">' + customerAvatar_(c.name) +
     '<div class="grow">' +
     '<p class="cust-name">' + esc(c.name) + '</p>' +
     '<div class="meta-line">' +
-    (last ? 'Last: ' + esc(last.invoice_no) + ' · ' + esc(last.invoice_date) + (last.status ? ' · ' : '') : 'No invoice yet') +
-    (last && last.status ? statusChip(last.status) : '') +
-    (opts.type ? ' ' + typeChip_(c) : '') +
-    '</div></div>' +
-    '<div class="right">' + chipFor(c.expire_iso) +
-    (last ? '<div class="amount" style="margin-top:5px">' + money(last.total) + '</div>' : '') +
-    '</div></div></div>';
+    (last ? esc(last.invoice_no) : 'No invoice yet') +
+    '</div>' + (opts.type ? '<div class="badge-row">' + billTypeBadge_(c) + '</div>' : '') + '</div>' +
+    '<div class="customer-record-status">' + expiryBadge_(c.expire_iso) +
+    (last ? '<div class="amount">' + money(last.total) + '</div>' : '') +
+    (last && last.status ? paymentBadge_(last.status) : '') +
+    '</div></div></button>';
+}
+function customerAvatar_(name) {
+  var initials = name.trim().split(/\s+/).slice(0, 2).map(function (word) {
+    return Array.from(word)[0] || '';
+  }).join('').toUpperCase();
+  return '<span class="avatar" aria-hidden="true">' + esc(initials) + '</span>';
 }
 function bindCustomerCards(root) {
   $all('.card.tap[data-name]', root).forEach(function (el) {
@@ -628,16 +679,22 @@ function dashboardStats_(cs) {
   s.expired.sort(function (a, b) { return daysLeft(b.expire_iso) - daysLeft(a.expire_iso); });
   return s;
 }
-function statTile_(label, value, sub, goTo, tone) {
+function statTile_(label, value, sub, goTo, icon, tone) {
   return '<button class="stat' + (tone ? ' ' + tone : '') + '" data-go="' + esc(goTo) + '">' +
+    '<div class="stat-top"><span class="stat-icon">' + icon_(icon) + '</span>' +
+    '<span class="row-chevron">' + icon_('chevron') + '</span></div>' +
     '<div class="lbl">' + esc(label) + '</div>' +
     '<div class="num">' + value + '</div>' +
     '<div class="sub">' + esc(sub) + '</div></button>';
 }
 function renderDashboard(body) {
   if (!state.data) {
-    body.innerHTML = '<div class="empty"><div class="big">📭</div>No data yet.<br><br>' +
-      '<button class="btn primary" onclick="refreshData(true)">Load now</button></div>';
+    body.innerHTML = '<div class="wrap">' +
+      (state._refreshing ? '<div class="empty" role="status"><div class="loading-spinner"></div>Loading billing data…</div>' :
+        '<div class="empty"><div class="empty-icon">' + icon_('invoice') + '</div><strong>No billing data loaded</strong>' +
+        '<button class="btn" id="loadDashboard">Load data</button></div>') + '</div>';
+    var load = $('#loadDashboard', body);
+    if (load) load.onclick = function () { refreshData(true); };
     return;
   }
   var cs = state.data.customers;
@@ -645,53 +702,53 @@ function renderDashboard(body) {
   var types = billTypesPresent_(cs);
   var multiType = types.length > 1;
 
-  var html = '<div class="wrap">' +
+  var html = '<div class="wrap dashboard">' +
+    '<section class="collection" aria-label="Monthly collections"><div class="collection-content">' +
+    '<div class="collection-label"><span>' + icon_('trend') + '</span> Collected this month</div>' +
+    '<div class="collection-total">' + money(s.collectedMonth) + '</div>' +
+    '<div class="collection-caption">Payments recorded in ' +
+    new Date().toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }) + '</div></div></section>' +
+    '<h2 class="section-title">Billing activity</h2>' +
     '<div class="stat-grid">' +
-    statTile_('Customers', s.total, 'all available', 'all', '') +
-    statTile_('Active renewals', s.renewals, 'not one-time / cancelled', 'renewal', '') +
-    statTile_('Expiring today', s.today, 'needs billing today', 'expiries', s.today ? 'danger' : '') +
-    statTile_('Next 7 days', s.week, 'coming up', 'expiries', s.week ? 'warn' : '') +
-    statTile_('Overdue', s.overdue, 'past expiry', 'expiries', s.overdue ? 'danger' : '') +
-    statTile_('Pending payments', s.pendingCustomers, money(s.pendingAmount) + ' outstanding', 'pending', s.pendingCustomers ? 'warn' : '') +
-    '</div>' +
-    '<div class="stat wide ok static"><div class="lbl">Collected this month</div>' +
-    '<div class="num">' + money(s.collectedMonth) + '</div>' +
-    '<div class="sub">paid invoices dated this month</div></div>';
+    statTile_('Customers', s.total, s.oneTime + ' one-time · ' + s.cancelled + ' cancelled', 'all', 'customers') +
+    statTile_('Active renewals', s.renewals, '', 'renewal', 'renewal') +
+    statTile_('Pending payments', s.pendingCustomers, money(s.pendingAmount) + ' outstanding', 'pending', 'wallet', 'warn') +
+    statTile_('Expiring today', s.today, '', 'expiries', 'calendar', s.today ? 'danger' : '') +
+    statTile_('Next 7 days', s.week, '', 'expiries', 'clock', s.week ? 'warn' : '') +
+    statTile_('Overdue', s.overdue, '', 'expiries', 'alert', s.overdue ? 'danger' : '') +
+    '</div><div class="dashboard-bottom"><section>' +
+    '<div class="section-row"><h2 class="section-title">Recently expired</h2>' +
+    '<button class="linkbtn" id="allExpired">View expiries ' + icon_('chevron') + '</button></div>';
 
-  if (types.length) {
-    html += '<div class="section-title">Bill types</div>';
-    types.forEach(function (t) {
-      var list = cs.filter(function (c) { return billTypeKey_(c) === t.id; });
-      var ts = dashboardStats_(list);
-      html += '<button class="card type-card" data-type="' + esc(t.id) + '">' +
-        '<div class="row-flex">' +
-        '<div class="type-ico" style="background:' + t.accent + '22;color:' + t.accent + '">' + t.icon + '</div>' +
-        '<div class="grow"><p class="cust-name">' + esc(t.label) + '</p>' +
-        '<div class="meta-line">' + ts.total + ' customers · ' + ts.renewals + ' renewals' +
-        (ts.overdue ? ' · ' + ts.overdue + ' expired' : '') + '</div></div>' +
-        '<div class="right"><b>' + ts.total + '</b><div class="small">view →</div></div>' +
-        '</div></button>';
-    });
-  }
-
-  html += '<div class="section-title section-row"><span>Recently expired</span>' +
-    '<button class="linkbtn" id="allExpired">View all →</button></div>';
   if (!s.expired.length) {
-    html += '<div class="card"><div class="meta-line">✅ Nothing expired right now.</div></div>';
+    html += '<div class="card row-flex"><span class="stat-icon success-icon">' + icon_('check') +
+      '</span><span class="meta-line">No expired renewals</span></div>';
   } else {
-    html += '<div class="card">' + s.expired.slice(0, 3).map(function (c) {
-      return '<div class="exp-row" data-name="' + esc(c.name) + '">' +
+    html += '<div class="card activity-list">' + s.expired.slice(0, 3).map(function (c) {
+      return '<button class="exp-row" data-name="' + esc(c.name) + '">' + customerAvatar_(c.name) +
         '<div class="grow"><p class="cust-name">' + esc(c.name) + '</p>' +
         '<div class="meta-line">' + esc(c.expire || '') +
         (multiType ? ' · ' + esc(billTypeMeta_(billTypeKey_(c)).label) : '') + '</div></div>' +
-        '<div class="right">' + chipFor(c.expire_iso) + '</div></div>';
+        '<div class="right badge-aside">' + expiryBadge_(c.expire_iso) + '</div></button>';
     }).join('') + '</div>';
   }
+  html += '</section>';
 
-  html += '<div class="card"><div class="meta-line">' + s.oneTime +
-    ' one-time / doc-only · ' + s.cancelled +
-    ' cancelled — excluded from renewal and expiry counts.</div></div>';
-  html += '</div>';
+  if (types.length) {
+    html += '<section><h2 class="section-title">Bill types</h2>';
+    types.forEach(function (t) {
+      var ts = dashboardStats_(cs.filter(function (c) { return billTypeKey_(c) === t.id; }));
+      html += '<button class="card type-card" data-type="' + esc(t.id) + '">' +
+        '<div class="row-flex">' +
+        '<div class="type-ico">' + icon_(t.icon) + '</div>' +
+        '<div class="grow"><p class="cust-name">' + esc(t.label) + '</p>' +
+        '<div class="meta-line">' + ts.total + ' customers · ' + ts.renewals + ' renewals' +
+        (ts.overdue ? ' · ' + ts.overdue + ' expired' : '') + '</div></div>' +
+        '<span class="row-chevron">' + icon_('chevron') + '</span></div></button>';
+    });
+    html += '</section>';
+  }
+  html += '</div></div>';
 
   body.innerHTML = html;
 
@@ -719,42 +776,58 @@ function renderCustomersTab(body) {
   var types = billTypesPresent_(cs);
   var chips = '';
   if (types.length > 1) {
-    chips = '<div class="filter-chips">' +
-      '<button class="fchip' + (!state._billType ? ' active' : '') + '" data-type="">All types</button>' +
-      types.map(function (t) {
-        return '<button class="fchip' + (state._billType === t.id ? ' active' : '') +
-          '" data-type="' + esc(t.id) + '">' + t.icon + ' ' + esc(t.label) + '</button>';
+    chips = '<div class="filter-chips" role="group" aria-label="Filter by bill type">' +
+      [{ id: '', label: 'All types' }].concat(types).map(function (t) {
+        var selected = (state._billType || '') === t.id;
+        return '<button class="filter-chip" aria-pressed="' + selected + '" data-type="' + esc(t.id) + '">' +
+          (selected ? icon_('check') : '') + '<span>' + esc(t.label) + '</span></button>';
       }).join('') + '</div>';
   }
   var scope = state._scope
-    ? '<div class="scope-chip"><span>' + esc(scopeLabel_(state._scope)) + '</span>' +
-      '<button id="clearScope" title="Clear filter">✕</button></div>'
+    ? '<button class="filter-chip scope-chip" id="clearScope" aria-label="Clear filter: ' +
+      esc(scopeLabel_(state._scope)) + '"><span>' + esc(scopeLabel_(state._scope)) + '</span>' +
+      icon_('close') + '</button>'
     : '';
   body.innerHTML = '<div class="wrap">' +
     chips + scope +
-    '<div class="search"><span class="si">🔍</span>' +
-    '<input id="q" placeholder="Search name, user id, GSTIN…" value="' + esc(state._q || '') + '"></div>' +
-    '<div class="sort-row"><span class="meta-line">Sort</span>' +
+    '<div class="list-toolbar"><div class="search"><span class="si">' + icon_('search') + '</span>' +
+    '<input id="q" type="search" aria-label="Search customers" placeholder="Search name, user ID or GSTIN" value="' + esc(state._q || '') + '">' +
+    '<button type="button" class="search-clear" aria-label="Clear search" title="Clear search" hidden>' + icon_('close') + '</button></div>' +
+    '<div class="sort-row"><label class="meta-line" for="csort">Sort by</label>' +
     '<select id="csort" class="sort-sel">' +
     '<option value="default"' + (state._custSort === 'default' || !state._custSort ? ' selected' : '') + '>Default</option>' +
     '<option value="pending"' + (state._custSort === 'pending' ? ' selected' : '') + '>Pending first</option>' +
     '<option value="paid"' + (state._custSort === 'paid' ? ' selected' : '') + '>Paid first</option>' +
-    '</select></div>' +
+    '</select></div></div>' +
     '<div id="clist"></div></div>';
-  var q = $('#q'), sel = $('#csort');
-  q.oninput = function () { state._q = q.value; fillCustomerList($('#clist'), q.value); };
-  sel.onchange = function () { state._custSort = sel.value; fillCustomerList($('#clist'), q.value); };
-  $all('.fchip', body).forEach(function (b) {
+  var q = $('#q', body), sel = $('#csort', body);
+  var clearSearch = $('.search-clear', body);
+  var list = $('#clist', body);
+  function updateQuery() {
+    state._q = q.value;
+    clearSearch.hidden = !q.value;
+    fillCustomerList(list, q.value);
+  }
+  q.oninput = updateQuery;
+  clearSearch.onclick = function () {
+    q.value = '';
+    updateQuery();
+    q.focus();
+  };
+  sel.onchange = function () { state._custSort = sel.value; fillCustomerList(list, q.value); };
+  $all('.filter-chip[data-type]', body).forEach(function (b) {
     b.onclick = function () {
       state._billType = b.dataset.type || '';
       renderCustomersTab(body);
+      $('.filter-chip[aria-pressed="true"]', body).focus();
     };
   });
   if ($('#clearScope')) $('#clearScope').onclick = function () {
     state._scope = '';
     renderCustomersTab(body);
+    $('#q', body).focus();
   };
-  fillCustomerList($('#clist'), state._q || '');
+  updateQuery();
 }
 function scopeLabel_(scope) {
   if (scope === 'renewal') return 'Active renewals only';
@@ -776,7 +849,7 @@ function custRank_(c, paidFirst) {
 }
 function fillCustomerList(root, query) {
   if (!state.data) {
-    root.innerHTML = '<div class="empty"><div class="big">📭</div>No data yet.</div>';
+    root.innerHTML = '<div class="empty"><div class="empty-icon">' + icon_('customers') + '</div>No customer data loaded</div>';
     return;
   }
   var q = String(query || '').trim().toLowerCase();
@@ -811,38 +884,40 @@ function fillCustomerList(root, query) {
   var multiType = billTypesPresent_(state.data.customers).length > 1;
   root.innerHTML = cs.length
     ? cs.map(function (c) { return customerCard(c, { type: multiType }); }).join('')
-    : '<div class="empty"><div class="big">🔎</div>No customers match.</div>';
+    : '<div class="empty"><div class="empty-icon">' + icon_('search') + '</div>No customers match your search</div>';
   bindCustomerCards(root);
 }
 
 /* ------------------------------------------------------------- EXPIRIES */
 function renderExpiriesTab(body) {
   if (!state.data) {
-    body.innerHTML = '<div class="wrap"><div class="empty"><div class="big">📭</div>No data yet.</div></div>';
+    body.innerHTML = '<div class="wrap"><div class="empty"><div class="empty-icon">' + icon_('calendar') + '</div>No expiry data loaded</div></div>';
     return;
   }
   var cs = state.data.customers.filter(function (c) { return c.expire_iso; });
   var groups = [
-    ['🔴 Expired', function (d) { return d < 0; }, 'var(--danger)'],
-    ['🔴 Expires today', function (d) { return d === 0; }, 'var(--danger)'],
-    ['🟠 Next 7 days', function (d) { return d > 0 && d <= 7; }, 'var(--warn)'],
-    ['🟡 Next 30 days', function (d) { return d > 7 && d <= 30; }, 'var(--warn)'],
-    ['🟢 Later', function (d) { return d > 30; }, 'var(--ok)']
+    ['Expired', function (d) { return d < 0; }, 'critical'],
+    ['Expires today', function (d) { return d === 0; }, 'critical'],
+    ['Next 7 days', function (d) { return d > 0 && d <= 7; }, 'attention'],
+    ['Next 30 days', function (d) { return d > 7 && d <= 30; }, 'info'],
+    ['Later', function (d) { return d > 30; }, 'neutral']
   ];
   var html = '<div class="wrap">';
   groups.forEach(function (g) {
     var list = cs.filter(function (c) { var d = daysLeft(c.expire_iso); return d !== null && g[1](d); });
     if (!list.length) return;
     list.sort(byDue_);
-    html += '<div class="section-title" style="color:' + g[2] + '">' + g[0] + ' (' + list.length + ')</div>';
+    html += '<h2 class="section-title expiry-heading">' + g[0] +
+      badge_(list.length, g[2]) + '</h2>';
     html += list.map(function (c) {
-      return '<div class="card tap" data-name="' + esc(c.name) + '"><div class="row-flex">' +
+      return '<button class="card tap" data-name="' + esc(c.name) + '"><div class="row-flex">' + customerAvatar_(c.name) +
         '<div class="grow"><p class="cust-name">' + esc(c.name) + '</p>' +
         '<div class="meta-line">' + esc(c.expire) + (c.duration ? ' · ' + esc(c.duration) : '') + '</div></div>' +
-        '<div class="right">' + chipFor(c.expire_iso) + '</div></div></div>';
+        '<div class="right badge-aside">' + expiryBadge_(c.expire_iso) + '</div><span class="row-chevron">' +
+        icon_('chevron') + '</span></div></button>';
     }).join('');
   });
-  if (!html.trim()) html += '<div class="empty"><div class="big">✅</div>No expiry data.</div>';
+  if (!cs.length) html += '<div class="empty"><div class="empty-icon">' + icon_('calendar') + '</div>No scheduled renewals</div>';
   body.innerHTML = html + '</div>';
   bindCustomerCards(body);
 }
@@ -878,7 +953,7 @@ function renderCustomerDetail(app, params) {
   }
   app.innerHTML =
     '<div class="overlay"><div class="ohdr">' +
-    '<button class="back" id="bk">←</button><h2>' + esc(params.name) + '</h2></div>' +
+    backButton_() + '<h2>' + esc(params.name) + '</h2></div>' +
     (c ? detailBody(c) : '<div class="wrap"><div class="empty"><div class="big">❓</div>Customer not found. Refresh data.</div></div>') +
     '</div>';
   $('#bk').onclick = back;
@@ -887,64 +962,66 @@ function renderCustomerDetail(app, params) {
   if (bb) bb.onclick = function () { go(renderBillForm, { name: c.name }); };
   var deleteButton = $('#deleteCustomer');
   if (deleteButton) deleteButton.onclick = function () { deleteCustomerFromApp_(c); };
-  // every archived PDF lives on Drive — tapping opens it from there
-  $all('.pdfbtn[data-inv]:not(.paybtn)').forEach(function (b) {
-    b.onclick = function () { openPdfViewer(b.dataset.inv); };
-  });
-  // payment status editor — one per invoice row
-  $all('.paybtn[data-inv]').forEach(function (b) {
+  $all('[data-invoice-action]', app).forEach(function (b) {
     b.onclick = function () {
-      var inv = c.invoices.filter(function (x) { return x.invoice_no === b.dataset.inv; })[0];
-      if (inv) go(renderPaymentEdit, { c: c, inv: inv });
-    };
-  });
-  // bill editor — one per invoice row
-  $all('.ebtn[data-inv]').forEach(function (b) {
-    b.onclick = function () {
-      var inv = c.invoices.filter(function (x) { return x.invoice_no === b.dataset.inv; })[0];
-      if (inv) go(renderBillEdit, { c: c, inv: inv });
+      var action = b.dataset.invoiceAction;
+      var invoiceNo = b.dataset.inv;
+      if (action === 'pdf') {
+        openPdfViewer(invoiceNo);
+        return;
+      }
+      var inv = c.invoices.find(function (x) { return x.invoice_no === invoiceNo; });
+      if (inv) go(action === 'payment' ? renderPaymentEdit : renderBillEdit, { c: c, inv: inv });
     };
   });
 }
 function detailBody(c) {
-  var last = c.last_invoice;
   var info =
-    '<div class="card"><div class="row-flex">' +
+    '<div class="card"><div class="row-flex">' + customerAvatar_(c.name) +
     '<div class="grow"><div class="meta-line">Plan expiry</div>' +
     '<div style="font-weight:800;font-size:17px">' + esc(c.expire || '—') + '</div>' +
-    '<div style="margin-top:5px">' + chipFor(c.expire_iso) + '</div></div>' +
+    '<div class="badge-row">' + expiryBadge_(c.expire_iso) + '</div></div>' +
     '<div class="right"><div class="meta-line">Duration</div><div style="font-weight:700">' + esc(c.duration || '—') + '</div></div>' +
     '</div>' +
     '<div class="meta-line" style="margin-top:10px">' +
-    (c.userid ? 'User id: <b>' + esc(c.userid) + '</b> · ' : '') +
-    (c.gstin ? 'GSTIN: <b>' + esc(c.gstin) + '</b> · ' : '') +
-    'Bill type: <b>' + esc(billTypeMeta_(billTypeKey_(c)).label) + '</b>' +
-    '</div>' +
+    [c.userid ? 'User id: <b>' + esc(c.userid) + '</b>' : '',
+      c.gstin ? 'GSTIN: <b>' + esc(c.gstin) + '</b>' : ''].filter(Boolean).join(' · ') +
+    '</div><div class="badge-row">' + billTypeBadge_(c) + '</div>' +
     (c.bill_file ? '<div class="small" style="margin-top:4px">Bill file: ' + esc(c.bill_file) + '</div>' : '') +
-    (c.address ? '<div class="small" style="margin-top:4px;white-space:pre-line">📍 ' + esc(c.address) + '</div>' : '') +
+    (c.address ? '<div class="small" style="margin-top:4px;white-space:pre-line">' + esc(c.address) + '</div>' : '') +
     (c.expire_iso
-      ? '<div class="btn-row"><button class="btn primary" id="billnow" style="margin-top:6px">🧾 Update Bill / Bill Now</button></div>'
-      : '<div class="small" style="margin-top:8px;color:var(--muted)">One-time bill customer — no renewal row on the sheet, so there is nothing to bill here. Invoices and PDFs stay fully available.</div>') +
-    '<div class="btn-row" style="margin-top:12px"><button class="btn" id="deleteCustomer" style="border-color:var(--danger);color:var(--danger)">🗑️ Move customer to Bin</button></div>' +
+      ? '<div class="btn-row"><button class="btn primary" id="billnow">' + icon_('invoice') + 'Create renewal bill</button></div>'
+      : '<div class="small" style="margin-top:8px">One-time billing customer</div>') +
+    '<div class="btn-row"><button class="btn danger-soft" id="deleteCustomer">' + icon_('trash') + 'Move customer to Bin</button></div>' +
     '</div>';
 
-  var hist = '<div class="section-title">Invoice history (' + c.invoices.length + ')</div>';
-  if (!c.invoices.length) {
-    hist += '<div class="card"><div class="meta-line">No GST invoices found for this customer yet.</div></div>';
-  } else {
-    hist += '<div class="card">' + c.invoices.map(function (inv) {
-      return '<div class="inv"><div class="grow">' +
-        '<div class="no">' + esc(inv.invoice_no) + '</div>' +
-        '<div class="date">' + esc(inv.invoice_date) + ' · ' + esc(inv.desc || '') + '</div>' +
-        '<div class="date">' + statusChip(inv.status) +
-        (inv.payment_date ? ' · paid ' + esc(inv.payment_date) : '') + '</div></div>' +
-        '<div class="right"><div class="amount">' + money(inv.total) + '</div>' +
-        '<button class="pdfbtn" data-inv="' + esc(inv.invoice_no) + '">PDF 📄</button>' +
-        '<button class="pdfbtn paybtn" data-inv="' + esc(inv.invoice_no) + '">💳 ' + esc(inv.status || '?') + '</button>' +
-        '<button class="pdfbtn ebtn" data-inv="' + esc(inv.invoice_no) + '">✏️ Edit</button></div></div>';
-    }).join('') + '</div>';
-  }
+  var hist = '<section aria-labelledby="invoice-history-title">' +
+    '<h2 class="section-title" id="invoice-history-title">Invoice history ' +
+    badge_(c.invoices.length, 'neutral') + '</h2>' +
+    (c.invoices.length ? c.invoices.map(invoiceCard_).join('') :
+      '<div class="empty"><div class="empty-icon">' + icon_('invoice') + '</div>No invoices yet</div>') +
+    '</section>';
   return '<div class="wrap">' + info + hist + '</div>';
+}
+
+function invoiceCard_(inv) {
+  var number = esc(inv.invoice_no);
+  var date = invoiceDateLabel_(inv.invoice_date);
+  var paymentDate = invoiceDateLabel_(inv.payment_date);
+  return '<article class="card inv">' +
+    '<div class="invoice-body"><div class="invoice-header">' +
+    '<div class="invoice-identity"><span class="invoice-icon">' + icon_('invoice') + '</span>' +
+    '<div class="grow"><h3 class="invoice-no">' + number + '</h3>' +
+    (date ? '<p class="invoice-meta">' + icon_('calendar') + esc(date) + '</p>' : '') + '</div></div>' +
+    '<div class="invoice-totals"><strong class="amount">' + money(inv.total) + '</strong>' +
+    paymentBadge_(inv.status) + '</div></div>' +
+    (inv.desc ? '<p class="invoice-service">' + esc(inv.desc) + '</p>' : '') +
+    (paymentDate ? '<p class="invoice-meta invoice-paid">Paid on ' + esc(paymentDate) + '</p>' : '') +
+    '</div><div class="invoice-actions" role="group" aria-label="Actions for invoice ' + number + '">' +
+    '<button type="button" class="invoice-action" data-invoice-action="pdf" data-inv="' + number + '">' + icon_('invoice') + 'PDF</button>' +
+    '<button type="button" class="invoice-action" data-invoice-action="payment" data-inv="' + number + '">' + icon_('wallet') + 'Payment</button>' +
+    '<button type="button" class="invoice-action" data-invoice-action="edit" data-inv="' + number + '">' + icon_('edit') + 'Edit</button>' +
+    '</div></article>';
 }
 
 /* --------------------------------------------------------------- BILLING */
@@ -958,21 +1035,21 @@ function renderPaymentEdit(app, params) {
     if (!isNaN(d)) preISO = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
   app.innerHTML =
     '<div class="overlay"><div class="ohdr">' +
-    '<button class="back" id="bk">←</button><h2>💳 Payment · ' + esc(c.name) + '</h2></div>' +
+    backButton_() + '<h2>Payment · ' + esc(c.name) + '</h2></div>' +
     '<div class="wrap">' +
     '<div class="summary"><div class="line"><span>Invoice</span><b>' + esc(inv.invoice_no) + '</b></div>' +
     '<div class="line"><span>Total</span><b>' + money(inv.total) + '</b></div>' +
-    '<div class="line"><span>Current status</span><b>' + esc(inv.status || '?') +
-    (inv.payment_date ? ' · ' + esc(inv.payment_date) : '') + '</b></div></div>' +
-    '<div class="card">' +
-    '<div class="field"><label>Payment status</label><select id="p_status">' +
+    '<div class="line"><span>Current status</span>' + paymentBadge_(inv.status) + '</div>' +
+    (inv.payment_date ? '<div class="line"><span>Payment date</span><b>' + esc(invoiceDateLabel_(inv.payment_date)) + '</b></div>' : '') + '</div>' +
+    '<div class="card"><h3 class="form-section">Payment details</h3>' +
+    '<div class="field"><label for="p_status">Payment status</label><select id="p_status">' +
     '<option value="Paid"' + (cur === 'Paid' ? ' selected' : '') + '>Paid</option>' +
     '<option value="Pending"' + (cur === 'Pending' ? ' selected' : '') + '>Pending</option>' +
     '</select></div>' +
-    '<div class="field" id="p_datebox"><label>Payment date</label>' +
+    '<div class="field" id="p_datebox"><label for="p_date">Payment date</label>' +
     '<input id="p_date" type="date" value="' + (preISO || '') + '"></div>' +
     '</div>' +
-    '<button class="btn primary" id="doPay">💾 Save to sheet</button>' +
+    '<button class="btn primary" id="doPay">Save payment</button>' +
     '<div style="height:20px"></div></div></div>';
 
   $('#bk').onclick = back;
@@ -1033,9 +1110,8 @@ function renderBillEdit(app, params) {
   };
   app.innerHTML =
     '<div class="overlay"><div class="ohdr">' +
-    '<button class="back" id="bk">←</button><h2>✏️ Edit · ' + esc(inv.invoice_no) + '</h2></div>' +
-    '<div class="wrap">' +
-    '<div id="ebbody"><div class="empty"><span class="loading-spinner" aria-hidden="true"></span><div>Loading bill details…</div></div></div>' +
+    backButton_() + '<h2>Edit invoice · ' + esc(inv.invoice_no) + '</h2></div>' +
+    '<div id="ebbody" class="wrap"><div class="empty"><span class="loading-spinner" aria-hidden="true"></span><div>Loading bill details…</div></div>' +
     '<div style="height:20px"></div></div></div>';
   $('#bk').onclick = back;
 
@@ -1043,13 +1119,13 @@ function renderBillEdit(app, params) {
     .then(function (pf) {
       if (!pf || pf.ok === false) throw new Error('no prefill');
       var latestNote = pf.is_latest
-        ? '<div class="card"><div class="meta-line">📌 This is the <b>latest</b> bill — the doc shows it now; editing updates the doc, PDF and expiry.</div></div>'
-        : '<div class="card"><div class="meta-line">📌 This is an <b>older</b> bill — its PDF is regenerated <b>directly</b>; the customer\'s Google Doc is <b>not touched</b> (the latest bill stays on it). Expiry on the sheet stays with the latest bill. Enter the bill period exactly as on the current PDF.</div></div>';
+        ? '<div class="card notice"><div class="meta-line">Editing the <b>latest invoice</b> updates the customer document, archived PDF and renewal expiry.</div></div>'
+        : '<div class="card notice"><div class="meta-line">Editing this <b>older invoice</b> replaces its archived PDF. Use the billing period shown on the current PDF.</div></div>';
       $('#ebbody').innerHTML =
         latestNote +
-        '<div class="card">' +
-        '<div class="field"><label>Invoice no (fixed)</label><input id="e_inv" value="' + esc(inv.invoice_no) + '" disabled></div>' +
-        '<div class="field"><label>Buyer name (printed on doc)</label><input id="e_name" value="' + esc(pf.name || c.name) + '"></div>' +
+        '<div class="card"><h3 class="form-section">Invoice details</h3>' +
+        '<div class="field"><label for="e_inv">Invoice no (fixed)</label><input id="e_inv" value="' + esc(inv.invoice_no) + '" disabled></div>' +
+        '<div class="field"><label for="e_name">Buyer name (printed on doc)</label><input id="e_name" value="' + esc(pf.name || c.name) + '"></div>' +
         '<div class="field"><label for="e_addr">Address</label><textarea id="e_addr">' + esc(pf.address || '') + '</textarea></div>' +
         '<div class="card">' +
         '<div style="font-weight:700;margin-bottom:6px">Where should the updated buyer name be saved?</div>' +
@@ -1060,10 +1136,10 @@ function renderBillEdit(app, params) {
         '<div class="small">Both options are off by default. When neither is selected, the name changes only in the Google Doc and the regenerated PDF.</div>' +
         '</div>' +
         '<div class="grid2">' +
-        '<div class="field"><label>GSTIN / UIN (optional)</label><input id="e_gstin" value="' + esc(pf.gstin || '') + '"></div>' +
-        '<div class="field"><label>User id</label><input id="e_userid" value="' + esc(pf.userid || '') + '"></div>' +
+        '<div class="field"><label for="e_gstin">GSTIN / UIN (optional)</label><input id="e_gstin" value="' + esc(pf.gstin || '') + '"></div>' +
+        '<div class="field"><label for="e_userid">User id</label><input id="e_userid" value="' + esc(pf.userid || '') + '"></div>' +
         '</div>' +
-        '<div class="field"><label>Invoice date (keep existing unless you want to change it)</label><input id="e_date" type="date" value="' + esc(pf.invoice_date || '') + '">' +
+        '<div class="field"><label for="e_date">Invoice date (keep existing unless you want to change it)</label><input id="e_date" type="date" value="' + esc(pf.invoice_date || '') + '">' +
         '<div class="small">Loaded from ' + esc(pf.invoice_date_source || 'the existing invoice record') + '. Leave this date unchanged to preserve the original invoice date; choose another date only when you intend to change it.</div></div>' +
         '<div class="field"><label for="e_months">Duration (months)</label><select id="e_months">' +
         (function () {
@@ -1076,15 +1152,15 @@ function renderBillEdit(app, params) {
           }).join('');
         })() + '</select><div class="small">Changing the duration updates the service description and recalculates the bill period end.</div></div>' +
         '<div class="grid2">' +
-        '<div class="field"><label>Bill period start</label><input id="e_pstart" type="date" value="' + esc(pf.period_start || '') + '"></div>' +
+        '<div class="field"><label for="e_pstart">Bill period start</label><input id="e_pstart" type="date" value="' + esc(pf.period_start || '') + '"></div>' +
         '<div class="field"><label for="e_pend">Bill period end (automatic)</label><input id="e_pend" type="date" value="' + esc(pf.period_end || '') + '" readonly></div>' +
         '</div>' +
-        '<div class="field"><label>Service description (exact PDF text)</label>' +
+        '<div class="field"><label for="e_desc">Service description (exact PDF text)</label>' +
         '<textarea id="e_desc">' + esc(pf.desc || '') + '</textarea></div>' +
-        '<div class="field"><label>Amount ₹ (CGST/SGST/total recompute)</label>' +
+        '<div class="field"><label for="e_amount">Amount ₹ (CGST/SGST/total recompute)</label>' +
         '<input id="e_amount" type="number" inputmode="decimal" step="0.01" min="0" value="' + esc(pf.amount || '') + '"></div>' +
         '</div>' +
-        '<button class="btn primary" id="e_save">💾 Save edits &amp; regenerate PDF</button>';
+        '<button class="btn primary" id="e_save">Save edits &amp; regenerate PDF</button>';
 
       var editMonthsField = $('#e_months');
       var editStartField = $('#e_pstart');
@@ -1185,45 +1261,45 @@ function normalizeOnboardingDescription_(value) {
 function renderAddCustomer(app) {
   app.innerHTML =
     '<div class="overlay"><div class="ohdr">' +
-    '<button class="back" id="bk">←</button><h2>＋ New customer</h2></div>' +
+    backButton_() + '<h2>New customer</h2></div>' +
     '<div class="wrap">' +
 
     '<div class="summary" id="sumbox"></div>' +
 
-    '<div class="card">' +
-    '<div class="field"><label>Customer name (used consistently on bill, sheet and Drive) *</label>' +
+    '<div class="card"><h3 class="form-section">Customer details</h3>' +
+    '<div class="field"><label for="a_name">Customer name (used consistently on bill, sheet and Drive) *</label>' +
     '<input id="a_name" placeholder="e.g. Sharma Traders" autocomplete="organization" required></div>' +
     '<div class="field"><label for="a_docname">Google Doc filename *</label>' +
     '<input id="a_docname" placeholder="e.g. RITHIK_BILL" autocomplete="off" required>' +
     '<div class="small">Defaults to the first part of the customer name followed by _BILL. You can edit this filename independently.</div></div>' +
-    '<div class="field"><label>Address (printed below the name) *</label>' +
+    '<div class="field"><label for="a_address">Address (printed below the name) *</label>' +
     '<textarea id="a_address" placeholder="Street, area, Pune - PIN" required></textarea></div>' +
     '<div class="grid2">' +
-    '<div class="field"><label>Plan amount (₹) *</label>' +
+    '<div class="field"><label for="a_amount">Plan amount (₹) *</label>' +
     '<input id="a_amount" type="number" inputmode="decimal" step="0.01" min="0.01" placeholder="e.g. 500" required></div>' +
-    '<div class="field"><label>Duration (months) *</label><select id="a_months">' +
+    '<div class="field"><label for="a_months">Duration (months) *</label><select id="a_months">' +
     [1, 3, 6, 12].map(function (m) {
       return '<option value="' + m + '"' + (m === 1 ? ' selected' : '') + '>' + m + '</option>';
     }).join('') + '</select></div>' +
     '</div>' +
-    '<div class="field"><label>Bill period starts *</label>' +
+    '<div class="field"><label for="a_start">Bill period starts *</label>' +
     '<input id="a_start" type="date" required></div>' +
-    '<div class="field"><label>Plan description (each line appears in the Plan column) *</label>' +
+    '<div class="field"><label for="a_desc">Plan description (each line appears in the Plan column) *</label>' +
     '<textarea id="a_desc" required data-auto="1"></textarea></div>' +
     '<div class="grid2">' +
-    '<div class="field"><label>Customer GSTIN / UIN (optional)</label><input id="a_gstin" placeholder="27ABCDE1234F1Z5"></div>' +
-    '<div class="field"><label>User ID *</label><input id="a_userid" placeholder="e.g. SHARMA01" required></div>' +
+    '<div class="field"><label for="a_gstin">Customer GSTIN / UIN (optional)</label><input id="a_gstin" placeholder="27ABCDE1234F1Z5"></div>' +
+    '<div class="field"><label for="a_userid">User ID *</label><input id="a_userid" placeholder="e.g. SHARMA01" required></div>' +
     '</div>' +
-    '<div class="field"><label>Payment mode</label><input id="a_mode" value="Online"></div>' +
+    '<div class="field"><label for="a_mode">Payment mode</label><input id="a_mode" value="Online"></div>' +
     '</div>' +
 
     '<div class="card"><div class="meta-line"><b>Tax configuration — fixed for all customers</b><br>' +
     'State: Maharashtra (27) · Place of supply: Maharashtra · CGST: 9% · SGST: 9%. ' +
     'The business GSTIN, PAN, support contacts, bank details, stamp and terms are retained from the master invoice template.</div></div>' +
 
-    '<div class="card"><div class="meta-line">📌 On confirm: the app creates a new Google Doc from the configured master template, fills and verifies the customer details, generates the PDF from that verified Doc, archives it under <b>BILLS/&lt;customer&gt;</b>, then writes GST RECORDS and UPCOMING BILLS. The same customer name is used throughout.</div></div>' +
+    '<div class="card notice"><div class="meta-line">The first bill uses the master invoice template. The PDF is archived in Drive before the customer and invoice are added to the billing sheets.</div></div>' +
 
-    '<button class="btn primary" id="doAdd">🧾 Create customer &amp; first bill</button>' +
+    '<button class="btn primary" id="doAdd">Create customer &amp; first bill</button>' +
     '<div style="height:20px"></div>' +
     '</div></div>';
 
@@ -1257,8 +1333,9 @@ function renderAddCustomer(app) {
     $('#sumbox').innerHTML =
       '<div class="line"><span>Bill period</span><b>' + (amt > 0 ? dmy(p) + ' → ' + dmy(e) : '—') + '</b></div>' +
       '<div class="line"><span>Expiry</span><b>' + (amt > 0 ? dmy(e) : '—') + '</b></div>' +
-      '<div class="line"><span>Basic / CGST 9% / SGST 9%</span><b>' + money(amt) + ' / ' + money(cgst) + ' / ' + money(sgst) + '</b></div>' +
-      '<div class="line"><span>Invoice total</span><b class="big">' + money(tot) + '</b></div>' +
+      '<div class="line"><span>Plan amount</span><b>' + money(amt) + '</b></div>' +
+      '<div class="line"><span>CGST / SGST (9% each)</span><b>' + money(cgst) + ' / ' + money(sgst) + '</b></div>' +
+      '<div class="line summary-total"><span>Invoice total</span><b class="big">' + money(tot) + '</b></div>' +
       '<div class="line"><span>Invoice number</span><b>Automatically assigned</b></div>';
   };
   var descField = $('#a_desc');
@@ -1331,7 +1408,7 @@ function renderBillForm(app, params) {
   var token = 'bill' + Date.now() + Math.random();
   app.innerHTML =
     '<div class="overlay"><div class="ohdr">' +
-    '<button class="back" id="bk">←</button><h2>Bill · ' + esc(c.name) + '</h2></div>' +
+    backButton_() + '<h2>Renewal bill · ' + esc(c.name) + '</h2></div>' +
     '<div class="wrap"><div class="empty" id="billloading" data-token="' + token + '">' +
     '<span class="loading-spinner" aria-hidden="true"></span><div>Loading bill details…</div></div></div></div>';
   $('#bk').onclick = back;
@@ -1370,44 +1447,42 @@ function drawBillForm_(app, c, defDesc, defUserId) {
 
   app.innerHTML =
     '<div class="overlay"><div class="ohdr">' +
-    '<button class="back" id="bk">←</button><h2>Bill · ' + esc(c.name) + '</h2></div>' +
+    backButton_() + '<h2>Renewal bill · ' + esc(c.name) + '</h2></div>' +
     '<div class="wrap">' +
 
     '<div class="summary" id="sumbox"></div>' +
 
-    '<div class="card">' +
+    '<div class="card"><h3 class="form-section">Renewal details</h3>' +
     '<div class="grid2">' +
-    '<div class="field"><label>Duration (months)</label><select id="f_months">' +
+    '<div class="field"><label for="f_months">Duration (months)</label><select id="f_months">' +
     [1, 3, 6, 12, 13, 24].map(function (m) {
       return '<option value="' + m + '"' + (m === defMonths ? ' selected' : '') + '>' + m + '</option>';
     }).join('') + '</select></div>' +
-    '<div class="field"><label>Amount (₹)</label><input id="f_amount" type="number" inputmode="decimal" step="0.01" min="0" value="' + esc(defAmount) + '"></div>' +
+    '<div class="field"><label for="f_amount">Amount (₹)</label><input id="f_amount" type="number" inputmode="decimal" step="0.01" min="0" value="' + esc(defAmount) + '"></div>' +
     '</div>' +
-    '<div class="field"><label>Service description</label><textarea id="f_desc">' + esc(defDesc) + '</textarea></div>' +
+    '<div class="field"><label for="f_desc">Service description</label><textarea id="f_desc">' + esc(defDesc) + '</textarea></div>' +
     '<div class="grid2">' +
-    '<div class="field"><label>Payment mode</label><input id="f_mode" value="' + esc(defMode) + '"></div>' +
-    '<div class="field"><label>User id</label><input id="f_userid" value="' + esc(defUserId || c.userid || '') + '" placeholder="e.g. HINDUSTAN"></div>' +
+    '<div class="field"><label for="f_mode">Payment mode</label><input id="f_mode" value="' + esc(defMode) + '"></div>' +
+    '<div class="field"><label for="f_userid">User id</label><input id="f_userid" value="' + esc(defUserId || c.userid || '') + '" placeholder="e.g. HINDUSTAN"></div>' +
     '</div>' +
-    '<div class="field"><label>Buyer address (printed on bill)</label>' +
+    '<div class="field"><label for="f_address">Buyer address (printed on bill)</label>' +
     '<textarea id="f_address" placeholder="Street, area, Pune - PIN">' + esc(c.address || '') + '</textarea></div>' +
     '</div>' +
 
-    '<div class="card">' +
+    '<div class="card"><h3 class="form-section">Invoice date</h3>' +
     '<label style="display:flex;align-items:center;gap:8px;padding:4px 0"><input type="radio" name="ovmode" id="ov_off" checked style="width:18px;height:18px">' +
     '<span>Invoice date = today</span></label>' +
     '<label style="display:flex;align-items:center;gap:8px;padding:4px 0"><input type="radio" name="ovmode" id="ov_on" style="width:18px;height:18px">' +
     '<span>Bill early — override invoice date</span></label>' +
     '<div class="field" id="ov_box" style="display:none;margin-top:6px">' +
-    '<label>Invoice date (must be after expiry)</label>' +
+    '<label for="f_invdate">Invoice date (must be after expiry)</label>' +
     '<input type="date" id="f_invdate" min="' + minISO + '">' +
     '</div>' +
     '</div>' +
 
-    '</div>' +
+    '<div class="card notice"><div class="meta-line">The PDF is archived in Drive. The new invoice is marked Pending and the customer’s expiry moves to the new period end.</div></div>' +
 
-    '<div class="card"><div class="meta-line">📌 On confirm: next global invoice no is assigned, a row is added to <b>GST RECORDS</b> (Payment Pending), expiry moves to the new period end, the tab is re-sorted, and the bill <b>PDF is archived on Drive</b> under <b>BILLS/&lt;customer&gt;</b>.</div></div>' +
-
-    '<button class="btn primary" id="doBill">🧾 Update Bill &amp; Advance Expiry</button>' +
+    '<button class="btn primary" id="doBill">Create bill &amp; advance expiry</button>' +
     '<div style="height:20px"></div>' +
     '</div></div>';
 
@@ -1419,19 +1494,18 @@ function drawBillForm_(app, c, defDesc, defUserId) {
   var recalc = function () {
     var m = parseInt($('#f_months').value, 10) || 12;
     var amt = parseFloat($('#f_amount').value) || 0;
-    var startISO = c.expire_iso;
-    var endISO = startISO ? periodEndISO(startISO, m) : null;
+    var endISO = minISO ? periodEndISO(minISO, m) : null;
     var cgst = Math.round(amt * 9) / 100, sgst = cgst, tot = Math.round((amt + cgst + sgst) * 100) / 100;
     $('#sumbox').innerHTML =
       '<div class="line"><span>Current expiry</span><b>' + isoToDMY(c.expire_iso) + '</b></div>' +
-      '<div class="line"><span>New bill period</span><b>' + (startISO ? isoToDMY(periodEndPlus1(startISO)) + ' → ' + isoToDMY(endISO) : '—') + '</b></div>' +
+      '<div class="line"><span>New bill period</span><b>' + (endISO ? isoToDMY(minISO) + ' → ' + isoToDMY(endISO) : '—') + '</b></div>' +
       '<div class="line"><span>New expiry</span><b>' + (endISO ? isoToDMY(endISO) : '—') + '</b></div>' +
-      '<div class="line"><span>Basic / CGST / SGST</span><b>' + money(amt) + ' / ' + money(cgst) + ' / ' + money(sgst) + '</b></div>' +
-      '<div class="line"><span>Invoice total</span><b class="big">' + money(tot) + '</b></div>' +
+      '<div class="line"><span>Plan amount</span><b>' + money(amt) + '</b></div>' +
+      '<div class="line"><span>CGST / SGST (9% each)</span><b>' + money(cgst) + ' / ' + money(sgst) + '</b></div>' +
+      '<div class="line summary-total"><span>Invoice total</span><b class="big">' + money(tot) + '</b></div>' +
       '<div class="line"><span>Invoice no</span><b>auto (next in FY)</b></div>' +
       '<div class="line"><span>Invoice date</span><b>' + ($('#ov_on') && $('#ov_on').checked && $('#f_invdate').value ? isoToDMY($('#f_invdate').value) + ' (override)' : 'today') + '</b></div>';
   };
-  function periodEndPlus1(iso) { var p = iso.split('-'); var d = new Date(+p[0], +p[1] - 1, +p[2]); d.setDate(d.getDate() + 1); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
   ['#f_months', '#f_amount', '#f_invdate'].forEach(function (s) { $(s).oninput = recalc; $(s).onchange = recalc; });
   recalc();
 
@@ -1454,7 +1528,7 @@ function drawBillForm_(app, c, defDesc, defUserId) {
         ' — billable from ' + isoToDMY(minISO) + '. To bill early, use the override.', true);
       return;
     }
-    var endISO = c.expire_iso ? periodEndISO(c.expire_iso, m) : null;
+    var endISO = minISO ? periodEndISO(minISO, m) : null;
     if (!confirm('Bill ' + c.name + '?\n\nInvoice: next number in FY\nInvoice date: ' + (invDate ? isoToDMY(invDate) : 'today') + '\nAmount: ' + money(amt) + ' (+9% CGST + 9% SGST)\nNew expiry: ' + (endISO ? isoToDMY(endISO) : '?') + '\n\nThis updates the Google Sheet and generates the PDF.')) return;
     // loading button: takes ~10-15s (edit + settle delays + PDF export)
     var btn = $('#doBill');
@@ -1482,7 +1556,7 @@ function drawBillForm_(app, c, defDesc, defUserId) {
     }).catch(function (e) {
       busy(false);
       btn.disabled = false;
-      btn.innerHTML = '🧾 Update Bill &amp; Advance Expiry';
+      btn.textContent = 'Create bill & advance expiry';
       toast('Bill failed: ' + e.message, true);
     });
   };
@@ -1494,13 +1568,13 @@ function renderBillSuccess(app, params) {
   var fname = r.pdf_name || (r.customer.replace(/\s+/g, '_') + '_' + r.invoice_no.replace(/[\\/]/g, '-') + '.pdf');
   app.innerHTML =
     '<div class="overlay"><div class="ohdr">' +
-    '<button class="back" id="bk">←</button><h2>✅ Bill generated</h2></div>' +
+    backButton_() + '<h2>Bill generated</h2></div>' +
     '<div class="wrap">' +
-    '<div class="card" style="text-align:center;padding:22px">' +
-    '<div style="font-size:44px">🧾</div>' +
-    '<div style="font-size:21px;font-weight:800;margin:6px 0 2px">' + esc(r.invoice_no) + '</div>' +
+    '<div class="card bill-result">' +
+    '<div class="empty-icon">' + icon_('invoice') + '</div>' +
+    '<div class="bill-result-number">' + esc(r.invoice_no) + '</div>' +
     '<div class="meta-line">' + esc(r.customer) + ' · ' + esc(r.invoice_date) + '</div>' +
-    '<div style="font-size:26px;font-weight:800;color:var(--accent);margin:10px 0">' + money(r.total) + '</div>' +
+    '<div class="bill-result-total">' + money(r.total) + '</div>' +
     '<div class="small">Basic ' + money(r.amount) + ' · CGST ' + money(r.cgst) + ' · SGST ' + money(r.sgst) + '</div>' +
     '</div>' +
     '<div class="card">' +
@@ -1508,7 +1582,7 @@ function renderBillSuccess(app, params) {
     '<div class="line" style="display:flex;justify-content:space-between;padding:4px 0"><span class="meta-line">New expiry</span><b>' + esc(r.new_expire) + '</b></div>' +
     '<div class="line" style="display:flex;justify-content:space-between;padding:4px 0"><span class="meta-line">Duration</span><b>' + r.duration_months + ' months</b></div>' +
     '<div class="line" style="display:flex;justify-content:space-between;padding:4px 0"><span class="meta-line">Sheet update</span><b>' +
-    (r.sheet_updated === false ? '<span style="color:var(--danger)">⚠ NOT updated</span>' : 'updated ✓') + '</b></div>' +
+    (r.sheet_updated === false ? badge_('Update failed', 'critical', 'alert') : badge_('Updated', 'positive', 'check')) + '</b></div>' +
     (r.pdf_source ? '<div class="line" style="display:flex;justify-content:space-between;padding:4px 0"><span class="meta-line">PDF from</span><b>' +
       (String(r.pdf_source).indexOf('customer-doc') === 0 ? 'your Google Doc ✓' :
        String(r.pdf_source).indexOf('word-template') === 0 ? 'Word template ✓' : esc(r.pdf_source)) + '</b></div>' : '') +
@@ -1518,10 +1592,9 @@ function renderBillSuccess(app, params) {
     (r.sheet_updated === false
       ? '<div class="card" style="background:var(--danger-soft);border-color:#fecaca"><div class="meta-line" style="color:var(--danger)"><b>⚠ PDF was generated and archived, but the sheet was NOT updated:</b><br>' + esc(r.sheet_error || 'unknown error') + '<br><br><b>Fix:</b> open this customer and bill again — the same invoice number will be reused and the sheet will be updated then.</div></div>'
       : '') +
-    '<div class="btn-row"><button class="btn" id="viewPdf">👁 View</button>' +
-    '<button class="btn" id="sharePdf">💬 WhatsApp / Share</button></div>' +
-    '<div class="btn-row"><button class="btn primary" id="savePdf">⬇️ Download</button></div>' +
-    '<div class="card"><div class="small">The bill was created from <b>your own Google Doc</b> (edited in place, no new docs) and the PDF is <b>archived on Drive</b> under BILLS/' + esc(r.customer) + '. "WhatsApp / Share" opens the Android share sheet — pick WhatsApp and the customer\'s chat. The phone keeps no copies.</div></div>' +
+    '<div class="btn-row"><button class="btn" id="viewPdf">View PDF</button>' +
+    '<button class="btn" id="sharePdf">Share PDF</button></div>' +
+    '<div class="btn-row"><button class="btn primary" id="savePdf">Download PDF</button></div>' +
     '<div style="height:20px"></div></div></div>';
   $('#bk').onclick = back;
   $('#viewPdf').onclick = function () { openPdfViewer(r.invoice_no, b64, fname); };
@@ -1537,7 +1610,7 @@ function openPdfViewer(invoiceNo, presetB64, presetName) {
   go(function (app, p) {
     app.innerHTML =
       '<div class="overlay"><div class="ohdr">' +
-      '<button class="back" id="bk">←</button><h2>' + esc(p.invoiceNo) + '</h2></div>' +
+      backButton_() + '<h2>' + esc(p.invoiceNo) + '</h2></div>' +
       '<div id="pdfarea"><div class="wrap"><div class="empty"><span class="loading-spinner" aria-hidden="true"></span><div>Loading PDF from Drive…</div></div></div></div>' +
       '</div>';
     $('#bk').onclick = back;
@@ -1553,8 +1626,8 @@ function openPdfViewer(invoiceNo, presetB64, presetName) {
         '<button class="pdf-zoom-fit" id="pdfZoomFit" type="button">Fit width</button></div>' +
         '<div class="wrap"><div class="pdf-pages" id="pages"></div></div>' +
         '<div class="pdf-actions">' +
-        '<button class="btn" id="pshare">📤 Share</button>' +
-        '<button class="btn primary" id="pdown">⬇️ Save to phone</button></div>';
+        '<button class="btn" id="pshare">Share PDF</button>' +
+        '<button class="btn primary" id="pdown">Download PDF</button></div>';
 
       var zoomLevel = 1;
       var zoomBusy = false;
@@ -1713,9 +1786,8 @@ function renderBinTab(body) {
   api('list_deleted').then(function (response) {
     var items = response && response.items ? response.items : [];
     if (!items.length) {
-      body.innerHTML = '<div class="wrap"><div class="card"><div style="font-size:34px;text-align:center">🗑️</div>' +
-        '<div style="font-weight:800;text-align:center;margin-top:8px">Bin is empty</div>' +
-        '<div class="meta-line" style="text-align:center;margin-top:5px">Deleted customers will appear here. You can restore them or permanently delete them.</div></div></div>';
+      body.innerHTML = '<div class="wrap"><div class="empty"><div class="empty-icon">' + icon_('trash') +
+        '</div><strong>Bin is empty</strong><div class="meta-line">Deleted customers will appear here.</div></div></div>';
       return;
     }
 
@@ -1726,7 +1798,7 @@ function renderBinTab(body) {
         return '<div class="card">' +
           '<div class="row-flex"><div class="grow"><div class="cust-name">' + esc(item.customer) + '</div>' +
           '<div class="meta-line">Deleted ' + esc(deletedAt) + '</div></div>' +
-          '<span class="chip red">In Bin</span></div>' +
+          badge_('In Bin', 'neutral', 'trash') + '</div>' +
           '<div class="meta-line" style="margin-top:8px">' +
           (Number(item.invoice_count || 0) + ' invoice record(s)') +
           (item.expire_date ? ' · Expiry ' + esc(item.expire_date) : '') +
