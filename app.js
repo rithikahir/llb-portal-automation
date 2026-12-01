@@ -1428,6 +1428,19 @@ function renderBillForm(app, params) {
   });
 }
 
+function updateRenewalDescriptionDuration_(text, months) {
+  var duration = /\b\d+[ \t-]*(months?|years?)(?:[ \t]*(?:(?:and|\+)[ \t]*)?\d+[ \t-]*(?:months?|years?))?\b/i;
+  var beforePlan = new RegExp(duration.source + '(?=\\s+plan\\b)', 'i');
+  var match = beforePlan.exec(text) || duration.exec(text);
+  if (!match) return updateEditDescriptionDuration_(text, months);
+
+  var unit = months === 1 ? 'month' : 'months';
+  if (match[1] === match[1].toUpperCase()) unit = unit.toUpperCase();
+  else if (/^[A-Z]/.test(match[1])) unit = 'M' + unit.slice(1);
+  return text.slice(0, match.index) + months + ' ' + unit +
+    text.slice(match.index + match[0].length);
+}
+
 function drawBillForm_(app, c, defDesc, defUserId) {
   var last = c.last_invoice;
   var defMonths = parseDurationText(c.duration) || 12;
@@ -1488,12 +1501,14 @@ function drawBillForm_(app, c, defDesc, defUserId) {
     '</div></div>';
 
   $('#bk').onclick = back;
+  var durationField = $('#f_months');
+  var descriptionField = $('#f_desc');
   $('#ov_on').onchange = $('#ov_off').onchange = function () {
     $('#ov_box').style.display = $('#ov_on').checked ? 'block' : 'none';
     recalc();
   };
   var recalc = function () {
-    var m = parseInt($('#f_months').value, 10) || 12;
+    var m = parseInt(durationField.value, 10) || 12;
     var amt = parseFloat($('#f_amount').value) || 0;
     var endISO = minISO ? periodEndISO(minISO, m) : null;
     var cgst = Math.round(amt * 9) / 100, sgst = cgst, tot = Math.round((amt + cgst + sgst) * 100) / 100;
@@ -1507,11 +1522,15 @@ function drawBillForm_(app, c, defDesc, defUserId) {
       '<div class="line"><span>Invoice no</span><b>auto (next in FY)</b></div>' +
       '<div class="line"><span>Invoice date</span><b>' + ($('#ov_on') && $('#ov_on').checked && $('#f_invdate').value ? isoToDMY($('#f_invdate').value) + ' (override)' : 'today') + '</b></div>';
   };
-  ['#f_months', '#f_amount', '#f_invdate'].forEach(function (s) { $(s).oninput = recalc; $(s).onchange = recalc; });
+  durationField.onchange = function () {
+    descriptionField.value = updateRenewalDescriptionDuration_(descriptionField.value, Number(durationField.value));
+    recalc();
+  };
+  ['#f_amount', '#f_invdate'].forEach(function (s) { $(s).oninput = recalc; $(s).onchange = recalc; });
   recalc();
 
   $('#doBill').onclick = function () {
-    var m = parseInt($('#f_months').value, 10) || 12;
+    var m = parseInt(durationField.value, 10) || 12;
     var amt = parseFloat($('#f_amount').value);
     if (!(amt > 0)) { toast('Enter a valid amount', true); return; }
     // invoice-date guard: normal billing only after expiry; early billing
@@ -1540,7 +1559,7 @@ function drawBillForm_(app, c, defDesc, defUserId) {
       customer: c.name,
       duration_months: m,
       amount: amt,
-      description: $('#f_desc').value.trim(),
+      description: descriptionField.value.trim(),
       payment_mode: $('#f_mode').value.trim(),
       address: $('#f_address').value.trim(),
       userid: $('#f_userid').value.trim(),
