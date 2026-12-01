@@ -106,7 +106,7 @@ function doPost(e) {
     if (body.action === 'bill_prefill') return jsonOut_(billPrefill_(body));
     if (body.action === 'backfill_periods') return jsonOut_(backfillPeriods_(body));
     if (body.action === 'bill_edit_prefill') return jsonOut_(billEditPrefill_(body));
-    if (body.action === 'edit_bill') return jsonOut_(editBill_(body));
+    if (body.action === 'edit_bill') return jsonOut_(withBillingLock_(function () { return editBill_(body); }));
     if (body.action === 'delete_customer') return jsonOut_(deleteCustomer_(body));
     if (body.action === 'list_deleted') return jsonOut_(listDeletedCustomers_(body));
     if (body.action === 'restore_customer') return jsonOut_(restoreDeletedCustomer_(body));
@@ -510,8 +510,8 @@ function gstinSheetValue_(value) {
   return gstinDocumentValue_(value) || '-';
 }
 
-function appendGstRecord_(gst, gCols, v) {
-  var rowIdx = gst.getLastRow() + 1;
+function appendGstRecord_(gst, gCols, v, rowIdx) {
+  rowIdx = rowIdx || gst.getLastRow() + 1;
   var row = new Array(GST_COLUMNS.length).fill('');
   row[gCols['Invoice No']] = v.invoiceNo;
   row[gCols['Invoice Date']] = v.invoiceDate;
@@ -822,6 +822,20 @@ function iso_(d) {
 /* ------------------------------------------------------------- bill_customer */
 
 function billCustomer_(body) {
+  return withBillingLock_(function () { return billCustomerLocked_(body); });
+}
+
+function withBillingLock_(work) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(30000)) throw new Error('Another billing operation is running. Please try again.');
+  try {
+    return work();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function billCustomerLocked_(body) {
   var name = String(body.customer || '').trim();
   if (!name) throw new Error('customer is required');
 
@@ -903,7 +917,7 @@ function billCustomer_(body) {
   var cgst = round2_(amount * 0.09);
   var sgst = round2_(amount * 0.09);
   var total = round2_(amount + cgst + sgst);
-  var desc = String(body.description || '').trim() || last.desc;
+  var desc = String(body.description || '').trim();
   var mode = String(body.payment_mode || '').trim() || last.mode || 'Cash';
 
   // --- buyer extras (read now, written to the sheet only after PDF OK) -----
@@ -912,8 +926,7 @@ function billCustomer_(body) {
   var userid = String(body.userid || '').trim();
   if (!userid && iUser >= 0) userid = String(upVals[row][iUser] || '').trim();
 
-  // --- edit the customer's own Google Doc in place, export + archive PDF ---
-  // Nothing is written to the sheet unless this succeeds.
+  // Prepare and verify the invoice on a working copy before writing live data.
   var bill = {
     buyer: last.customer,
     address: address,
@@ -928,49 +941,90 @@ function billCustomer_(body) {
     mode: mode
   };
   var lastMonths = parseDuration_(iDur >= 0 ? String(upVals[row][iDur] || '') : '');
-  var pdf;
+  var staged;
   try {
-    pdf = billViaCustomerDoc_(custName, last, oldExp, lastMonths, bill);
+    staged = stageRenewalDoc_(custName, last, oldExp, lastMonths, bill);
   } catch (err) {
-    throw new Error('PDF generation failed — sheet NOT updated. ' + String(err && err.message || err));
+    throw new Error('Renewal stopped before saving. ' + String(err && err.message || err));
   }
-  var pdfBlob = pdf.blob;
+  desc = staged.description;
 
-  // --- PDF OK -> only now update the sheet ---------------------------------
-  // (append GST row + advance expiry + duration/address/user id + re-sort)
-  var sheetError = null;
-  var appended = false;
+  var gCols = {};
+  GST_COLUMNS.forEach(function (c) { gCols[c] = colOf_(gstVals[0], c); });
+  var updates = [{ column: iExp, value: periodEnd, format: 'dd/mm/yy' }];
+  if (iDur >= 0) updates.push({ column: iDur, value: durationText_(months) });
+  if (address && iAddr >= 0) updates.push({ column: iAddr, value: address });
+  if (userid && iUser >= 0) updates.push({ column: iUser, value: userid });
+  updates.forEach(function (change) {
+    change.cell = up.getRange(row + 1, change.column + 1);
+    change.original = change.cell.getFormula() || upVals[row][change.column];
+    if (change.format) change.originalFormat = change.cell.getNumberFormat();
+  });
+
+  var pdfBase64 = Utilities.base64Encode(staged.blob.getBytes());
+  var pdfFileName = sanitizeFile_(invoiceNo) + '_' + fmtShort_(invoiceDate).replace(/\//g, '-') + '.pdf';
+  var archiveFile, archiveUrl, invoiceRow = 0, changedCells = [];
   try {
-    var existing = {};
-    for (var g = 1; g < gstVals.length; g++) {
-      var v = String(gstVals[g][0] || '').trim();
-      if (INVOICE_RE.test(v)) existing[v] = true;
+    var invoiceCol = gCols['Invoice No'];
+    var customerCol = gCols['Customer Name'];
+    if (invoiceCol < 0 || customerCol < 0) throw new Error('GST RECORDS is missing its invoice or customer column.');
+    var currentInvoices = gst.getDataRange().getValues();
+    if (currentInvoices.some(function (entry) { return String(entry[invoiceCol] || '').trim() === invoiceNo; }))
+      throw new Error('Invoice ' + invoiceNo + ' was added while the renewal was prepared. Please try again.');
+    var folder = customerFolder_(custName, true);
+    archiveUrl = folder.getUrl();
+    archiveFile = folder.createFile(staged.blob.setName(pdfFileName));
+    invoiceRow = gst.getLastRow() + 1;
+    appendGstRecord_(gst, gCols, {
+      invoiceNo: invoiceNo,
+      invoiceDate: fmtShort_(invoiceDate),
+      customer: last.customer, gstin: last.gstin, desc: desc,
+      amount: amount, cgst: cgst, sgst: sgst, total: total, mode: mode
+    }, invoiceRow);
+    writeBillPeriod_(gst, ensureBillPeriodCol_(gst), invoiceRow - 1, periodStart, periodEnd);
+    updates.forEach(function (change) {
+      changedCells.push(change);
+      if (change.format) change.cell.setNumberFormat(change.format);
+      change.cell.setValue(change.value);
+    });
+    SpreadsheetApp.flush();
+    commitRenewalDoc_(staged);
+  } catch (err) {
+    var cleanupErrors = [];
+    changedCells.reverse().forEach(function (change) {
+      try { change.cell.setValue(change.original); }
+      catch (restoreErr) { cleanupErrors.push('UPCOMING BILLS: ' + restoreErr.message); }
+      if (change.format) {
+        try { change.cell.setNumberFormat(change.originalFormat); }
+        catch (restoreErr) { cleanupErrors.push('UPCOMING BILLS formatting: ' + restoreErr.message); }
+      }
+    });
+    if (invoiceRow) {
+      try {
+        var rows = gst.getDataRange().getValues();
+        var written = rows[invoiceRow - 1];
+        if (written && String(written[invoiceCol] || '').trim() === invoiceNo &&
+            String(written[customerCol] || '').trim() === last.customer) {
+          gst.deleteRow(invoiceRow);
+        } else if (rows.some(function (entry) { return String(entry[invoiceCol] || '').trim() === invoiceNo; })) {
+          cleanupErrors.push('GST RECORDS: invoice ' + invoiceNo + ' moved or was modified during the renewal.');
+        }
+        SpreadsheetApp.flush();
+      } catch (restoreErr) { cleanupErrors.push('GST RECORDS: ' + restoreErr.message); }
     }
-    if (!existing[invoiceNo]) {
-      var gCols = {};
-      GST_COLUMNS.forEach(function (c) { gCols[c] = colOf_(gstVals[0], c); });
-      var newRow = appendGstRecord_(gst, gCols, {
-        invoiceNo: invoiceNo,
-        invoiceDate: fmtShort_(invoiceDate),
-        customer: last.customer, gstin: last.gstin, desc: desc,
-        amount: amount, cgst: cgst, sgst: sgst, total: total, mode: mode
-      });
-      writeBillPeriod_(gst, ensureBillPeriodCol_(gst), newRow - 1,
-        addDays_(addMonths_(periodEnd, -months), 1), periodEnd);
-      appended = true;
+    if (archiveFile) {
+      try { archiveFile.setTrashed(true); }
+      catch (restoreErr) { cleanupErrors.push('archived PDF: ' + restoreErr.message); }
     }
+    throw new Error('Renewal stopped. ' + String(err && err.message || err) +
+      (cleanupErrors.length ? ' Cleanup needs attention: ' + cleanupErrors.join('; ') : ' Sheet and PDF changes were rolled back.'));
+  }
 
-    var cell = up.getRange(row + 1, iExp + 1);
-    cell.setNumberFormat('dd/mm/yy');
-    cell.setValue(periodEnd);
-    if (iDur >= 0) up.getRange(row + 1, iDur + 1).setValue(durationText_(months));
-
-    if (address && iAddr >= 0) up.getRange(row + 1, iAddr + 1).setValue(address);
-    if (userid && iUser >= 0) up.getRange(row + 1, iUser + 1).setValue(userid);
-
+  // All invoice data is saved. Sorting only affects the presentation of the sheet.
+  try {
     sortUpcomingByExpire_(up, iExp);
   } catch (err) {
-    sheetError = String(err && err.message || err);
+    Logger.log('Renewal saved, but UPCOMING BILLS sorting failed: ' + err.message);
   }
 
   return {
@@ -978,19 +1032,20 @@ function billCustomer_(body) {
     customer: custName,
     invoice_no: invoiceNo,
     invoice_date: fmtShort_(invoiceDate),
-    appended: appended,
-    sheet_updated: sheetError === null,
-    sheet_error: sheetError,
+    appended: true,
+    sheet_updated: true,
+    sheet_error: null,
     duration_months: months,
     period: { start: fmtDMY_(periodStart), end: fmtDMY_(periodEnd) },
     new_expire: fmtDMY_(periodEnd),
     amount: amount, cgst: cgst, sgst: sgst, total: total,
     desc: desc, mode: mode,
-    pdf_source: pdf.source,
-    pdf_file: pdf.file || '',
-    pdf_folder: pdf.folderUrl || '',
+    pdf_source: 'customer-doc',
+    pdf_file: pdfFileName,
+    pdf_folder: archiveUrl,
+    pdf_settled: true,
     pdf_name: custName.replace(/[\\\/:*?"<>|]+/g, '_').replace(/\s+/g, '_') + '_BILL.pdf',
-    pdf_base64: Utilities.base64Encode(pdfBlob.getBytes())
+    pdf_base64: pdfBase64
   };
 }
 
@@ -2367,12 +2422,21 @@ function formatInvoiceDateLike_(date, sample) {
 
 /** Full text of a doc for verification — DocumentApp read. */
 function docText_(docId) {
-  var doc = DocumentApp.openById(docId);
-  var parts = [doc.getBody().getText()];
-  var header = doc.getHeader(), footer = doc.getFooter();
-  if (header) parts.push(header.getText());
-  if (footer) parts.push(footer.getText());
-  return parts.join('\n');
+  return docSectionText_(docSections_(DocumentApp.openById(docId)));
+}
+
+function docSections_(doc) {
+  return [doc.getBody(), doc.getHeader(), doc.getFooter()].filter(Boolean);
+}
+
+function docSectionText_(sections) {
+  return sections.map(function (section) { return section.getText(); }).join('\n');
+}
+
+function replaceDocSectionText_(sections, oldText, newText) {
+  var pattern = escRegex_(oldText);
+  var replacement = String(newText).replace(/\$/g, '$$');
+  sections.forEach(function (section) { section.replaceText(pattern, replacement); });
 }
 
 /** One text replacement. DocumentApp.replaceText treats the pattern as regex
@@ -2380,18 +2444,14 @@ function docText_(docId) {
 function replaceTextInDoc_(docId, oldText, newText) {
   var doc = DocumentApp.openById(docId);
   try {
-    var targets = [doc.getBody(), doc.getHeader(), doc.getFooter()];
-    for (var i = 0; i < targets.length; i++) {
-      if (targets[i]) targets[i].replaceText(
-        escRegex_(oldText), String(newText).replace(/\$/g, '$$'));
-    }
+    replaceDocSectionText_(docSections_(doc), oldText, newText);
   } finally {
     doc.saveAndClose();
   }
 }
 
 /** Best-effort description replacement: whole string first, then line-wise. */
-function replaceDesc_(docId, oldDesc, newDesc) {
+function replaceDesc_(docId, oldDesc, newDesc, writeText) {
   oldDesc = String(oldDesc || '').replace(/\r\n?/g, '\n').trim();
   newDesc = String(newDesc || '').replace(/\r\n?/g, '\n').trim();
   if (!oldDesc || !newDesc || oldDesc === newDesc) return 'unchanged';
@@ -2422,7 +2482,10 @@ function replaceDesc_(docId, oldDesc, newDesc) {
       misses.join(' | ') + '. No PDF or sheet update was completed.');
   }
 
-  replacements.forEach(function (pair) { replaceTextInDoc_(docId, pair.old, pair.nw); });
+  replacements.forEach(function (pair) {
+    if (writeText) writeText(pair.old, pair.nw);
+    else replaceTextInDoc_(docId, pair.old, pair.nw);
+  });
   var after = docText_(docId);
   var expectedLines = newLines.length > oldLines.length
     ? [newLines.slice(oldLines.length - 1).join(' ')]
@@ -2435,16 +2498,16 @@ function replaceDesc_(docId, oldDesc, newDesc) {
   return 'replaced (verified line-wise)';
 }
 
-/** Applies old->new pairs to the customer doc IN PLACE, with verification.
- *  Edits go through replaceTextInDoc_ (Docs API in rest mode).
+/** Applies old->new pairs to the chosen document, with verification.
  *  - a pair whose "old" is absent but whose "new" is already present counts as
  *    already updated (safe retry after a partial previous attempt)
  *  - a critical pair missing entirely -> hard error, nothing changed
- *  - after applying, every new value must be present in the doc or the edit
- *    is reverted and an error thrown
+ *  - a caller that needs a safe preview can supply a working copy and record
+ *    the exact replacements for later publication
  *  Returns {edited: [..], skipped: [..]}.
  */
-function editCustomerDoc_(docId, pairs) {
+function editCustomerDoc_(docId, pairs, writeText) {
+  writeText = writeText || function (oldText, newText) { replaceTextInDoc_(docId, oldText, newText); };
   var CRITICAL = ['Invoice No', 'Invoice Date', 'Bill Period',
                   'Amount', 'GST cells', 'Total', 'Words'];
   var before = docText_(docId);
@@ -2474,14 +2537,14 @@ function editCustomerDoc_(docId, pairs) {
 
   // longer values first so a shorter old value can never sit inside a longer one
   applied.sort(function (a, b) { return String(b.old).length - String(a.old).length; });
-  applied.forEach(function (p) { replaceTextInDoc_(docId, p.old, p.nw); });
+  applied.forEach(function (p) { writeText(p.old, p.nw); });
 
   var descPair = pairs.filter(function (p) { return p.name === 'Description'; })[0];
   var descResult = '';
-  if (descPair) descResult = replaceDesc_(docId, descPair.old, descPair.nw);
+  if (descPair) descResult = replaceDesc_(docId, descPair.old, descPair.nw, writeText);
   var addressPair = pairs.filter(function (p) { return p.name === 'Address'; })[0];
   var addressResult = '';
-  if (addressPair) addressResult = replaceDesc_(docId, addressPair.old, addressPair.nw);
+  if (addressPair) addressResult = replaceDesc_(docId, addressPair.old, addressPair.nw, writeText);
 
   var after = docText_(docId);
   var failures = applied.filter(function (p) { return after.indexOf(p.nw) < 0; });
@@ -3407,8 +3470,8 @@ function editBill_(body) {
   };
 }
 
-/** The new bill pipeline: edit doc in place -> export -> archive. */
-function billViaCustomerDoc_(custName, last, oldExp, lastMonths, bill) {
+/** Prepare and render an invoice without changing the customer's saved document. */
+function stageRenewalDoc_(custName, last, oldExp, lastMonths, bill) {
   var docId = customerDocId_(custName);
   if (!docId) throw new Error('no Google Doc mapped for "' + custName +
     '" — run test_backend.py docs (sync) and check_docs first');
@@ -3417,7 +3480,19 @@ function billViaCustomerDoc_(custName, last, oldExp, lastMonths, bill) {
   // back-computed values can drift: month-end periods (01/11->30/11 vs
   // back-computed 31/10->30/11) and words-line formatting. The doc's own
   // line is the truth for "old"; the new values come from the bill.
+  var originalFile = DriveApp.getFileById(docId);
+  var modifiedAt = originalFile.getLastUpdated().getTime();
   var docText = docText_(docId);
+  var printedInvoice = docText.match(/\bST\/\d+\/\d{4}-\d{1,2}\b/);
+  if (!printedInvoice || printedInvoice[0] !== last.invoiceNo) {
+    throw new Error('The saved customer Doc does not show the last recorded invoice (' + last.invoiceNo +
+      '). Restore that invoice using Google Docs version history before trying again.');
+  }
+  var previousDesc = docDescBlock_(docText);
+  if (!previousDesc && last.desc && docText.indexOf(last.desc) >= 0) previousDesc = last.desc;
+  var description = bill.desc || previousDesc || last.desc;
+  if (!previousDesc && description)
+    throw new Error('The previous service description could not be located in the saved customer Doc.');
   var perM = docText.match(/\d{2}\/\d{2}\/\d{4} to \d{2}\/\d{2}\/\d{4}/);
   var wordM = docText.match(/[A-Z][A-Z ,\-]*RUPEES ONLY[^\n]*/);
   var dateText = invoiceDateTextInDoc_(docId);
@@ -3436,26 +3511,118 @@ function billViaCustomerDoc_(custName, last, oldExp, lastMonths, bill) {
       p.nw = formatInvoiceDateLike_(bill.invoiceDate, dateText);
     }
     if (p.name === 'Words' && wordM && p.old !== p.nw) p.old = wordM[0];
+    if (p.name === 'Description') { p.old = previousDesc; p.nw = description; }
   });
-  // Fingerprint the PRE-EDIT render first (also warms the export cache) —
-  // exportAndArchive_ uses it to tell the stale cached render from the real
-  // post-edit one.
-  var baselineHash = null;
-  try { baselineHash = blobHash_(exportPdf_(docId)); } catch (e) { /* optional */ }
-  var edit = editCustomerDoc_(docId, pairs);
-  Utilities.sleep(300);
-  var expectedPrintedDate = formatInvoiceDateLike_(bill.invoiceDate, dateText);
-  var actualPrintedDate = invoiceDateTextInDoc_(docId);
-  if (actualPrintedDate !== expectedPrintedDate) {
-    throw new Error('Invoice Date verification failed. Expected ' + expectedPrintedDate +
-      ' in the Google Doc, but found ' + (actualPrintedDate || '(not found)') +
-      '. PDF generation and GST RECORDS update were stopped.');
+  var draft = originalFile.makeCopy('renewal-draft-' + Date.now());
+  try {
+    var draftId = draft.getId();
+    if (docText_(draftId) !== docText)
+      throw new Error('The working copy does not match the saved customer Doc. Try again after checking the document.');
+    var baselineHash = null;
+    try { baselineHash = blobHash_(exportPdf_(draftId)); } catch (err) { /* optional freshness baseline */ }
+    var replacements = [];
+    editCustomerDoc_(draftId, pairs, function (oldText, newText) {
+      if (/[\r\n]/.test(oldText) || /[\r\n]/.test(newText))
+        throw new Error('A renewal edit would change the structure of the document.');
+      replaceTextInDoc_(draftId, oldText, newText);
+      replacements.push({ old: oldText, nw: newText });
+    });
+    var draftText = docText_(draftId);
+    var draftInvoice = draftText.match(/\bST\/\d+\/\d{4}-\d{1,2}\b/);
+    var expectedDate = formatInvoiceDateLike_(bill.invoiceDate, dateText);
+    if (!draftInvoice || draftInvoice[0] !== bill.invoiceNo ||
+        invoiceDateTextInDoc_(draftId) !== expectedDate ||
+        draftText.indexOf(bill.periodStart + ' to ' + bill.periodEnd) < 0) {
+      throw new Error('The invoice number, date or billing period could not be verified in the working copy.');
+    }
+    var blob = exportFreshViaCopy_(draftId);
+    if (baselineHash && blobHash_(blob) === baselineHash)
+      throw new Error('The PDF export still contains the previous bill. Try the renewal again.');
+    return {
+      docId: docId, originalFile: originalFile, modifiedAt: modifiedAt,
+      originalText: docText, finalText: draftText, replacements: replacements,
+      description: description, blob: blob
+    };
+  } finally {
+    trashRenewalCopy_(draft);
   }
-  var arch = exportAndArchive_(docId, custName, bill.invoiceNo,
-                               String(bill.invoiceDate || '').replace(/\//g, '-'), baselineHash);
-  return { blob: arch.blob, source: 'customer-doc', file: arch.file, folderUrl: arch.folderUrl,
-           pdf_settled: arch.pdf_settled,
-           edited: edit.edited, skipped: edit.skipped, desc: edit.desc };
+}
+
+/** Checkpoint the affected text and its style runs for an in-place rollback. */
+function snapshotRenewalText_(sections, replacements) {
+  var snapshot = [];
+  function visit(element, path) {
+    if (element.getType() === DocumentApp.ElementType.TEXT) {
+      var text = element.asText(), value = text.getText();
+      if (!replacements.some(function (pair) { return value.indexOf(pair.old) >= 0; })) return;
+      snapshot.push({
+        path: path, value: value,
+        styles: text.getTextAttributeIndices().map(function (offset) {
+          return { offset: offset, attributes: text.getAttributes(offset) };
+        })
+      });
+    } else if (typeof element.getNumChildren === 'function') {
+      for (var i = 0; i < element.getNumChildren(); i++) visit(element.getChild(i), path.concat(i));
+    }
+  }
+  sections.forEach(function (section, index) { visit(section, [index]); });
+  return snapshot;
+}
+
+function restoreRenewalDoc_(doc, staged, snapshot) {
+  var sections = docSections_(doc);
+  snapshot.forEach(function (saved) {
+    var element = sections[saved.path[0]];
+    for (var i = 1; i < saved.path.length; i++) element = element.getChild(saved.path[i]);
+    var text = element.asText();
+    text.setText(saved.value);
+    saved.styles.forEach(function (style, index) {
+      var next = saved.styles[index + 1];
+      text.setAttributes(style.offset, (next ? next.offset : saved.value.length) - 1, style.attributes);
+    });
+  });
+  if (docSectionText_(sections) !== staged.originalText)
+    throw new Error('The original document text could not be verified after restoration.');
+  doc.saveAndClose();
+}
+
+function trashRenewalCopy_(file) {
+  try { file.setTrashed(true); }
+  catch (err) { Logger.log('Could not trash a temporary renewal copy: ' + err.message); }
+}
+
+/** Apply only the verified replacements to the original, keeping its Drive ID. */
+function commitRenewalDoc_(staged) {
+  var doc = DocumentApp.openById(staged.docId);
+  var sections = docSections_(doc);
+  if (staged.originalFile.getLastUpdated().getTime() !== staged.modifiedAt ||
+      docSectionText_(sections) !== staged.originalText) {
+    throw new Error('The saved customer Doc changed while the renewal was prepared. The app did not edit it.');
+  }
+  var snapshot = snapshotRenewalText_(sections, staged.replacements);
+  var backup = staged.originalFile.makeCopy('renewal-recovery-' + Date.now());
+  var keepBackup = false;
+  try {
+    staged.replacements.forEach(function (pair) { replaceDocSectionText_(sections, pair.old, pair.nw); });
+    if (docSectionText_(sections) !== staged.finalText)
+      throw new Error('The edited document did not match the verified working copy.');
+    doc.saveAndClose();
+  } catch (err) {
+    try {
+      restoreRenewalDoc_(doc, staged, snapshot);
+    } catch (firstRestoreError) {
+      try {
+        restoreRenewalDoc_(DocumentApp.openById(staged.docId), staged, snapshot);
+      } catch (restoreError) {
+        keepBackup = true;
+        throw new Error('The original Doc could not be restored automatically. Recovery copy: https://docs.google.com/document/d/' +
+          backup.getId() + '/edit. ' + String(restoreError.message || restoreError));
+      }
+    }
+    throw new Error('The original customer Doc was restored. ' + String(err.message || err));
+  } finally {
+    if (!keepBackup) trashRenewalCopy_(backup);
+  }
 }
 
 /** add_customer: onboard a NEW customer end-to-end:
