@@ -1113,11 +1113,22 @@ function renderPaymentEdit(app, params) {
 }
 
 
+function monthUnitLike_(months, sample) {
+  var unit = months === 1 ? 'month' : 'months';
+  if (sample === sample.toUpperCase()) return unit.toUpperCase();
+  if (/^[A-Z]/.test(sample)) return 'M' + unit.slice(1);
+  return unit;
+}
+
 function updateEditDescriptionDuration_(description, months) {
   var text = String(description || '');
   var monthLabel = months + (months === 1 ? ' Month' : ' Months');
-  var pattern = /\b\d+\s*months?\b/i;
-  if (pattern.test(text)) return text.replace(pattern, monthLabel);
+  var pattern = /\b\d+(\s*)(months?)\b/i;
+  if (pattern.test(text)) {
+    return text.replace(pattern, function (_, spacing, unit) {
+      return months + spacing + monthUnitLike_(months, unit);
+    });
+  }
   if (/\bPLAN\b/i.test(text)) return text.replace(/\bPLAN\b/i, monthLabel + ' PLAN');
   return text.replace(/\s+$/, '') + (text.trim() ? '\n' : '') + monthLabel + ' PLAN.';
 }
@@ -1466,10 +1477,7 @@ function updateRenewalDescriptionDuration_(text, months) {
   var match = beforePlan.exec(text) || duration.exec(text);
   if (!match) return updateEditDescriptionDuration_(text, months);
 
-  var unit = months === 1 ? 'month' : 'months';
-  if (match[1] === match[1].toUpperCase()) unit = unit.toUpperCase();
-  else if (/^[A-Z]/.test(match[1])) unit = 'M' + unit.slice(1);
-  return text.slice(0, match.index) + months + ' ' + unit +
+  return text.slice(0, match.index) + months + ' ' + monthUnitLike_(months, match[1]) +
     text.slice(match.index + match[0].length);
 }
 
