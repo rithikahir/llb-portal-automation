@@ -3152,12 +3152,13 @@ function editBill_(body) {
   if (row < 0) throw new Error('no GST RECORDS row with invoice ' + inv + ' for ' + cust);
   var billCust = String(gstVals[row][gCols['Customer Name']] || '').trim();
   var updateGstName = body.update_gst_name === true;
-  var gstName = updateGstName ? name.toLowerCase().replace(/\p{L}[\p{L}\p{M}]*/gu, function (word) {
+  var updateUpcomingName = body.update_upcoming_name === true;
+  var updateSheetName = updateGstName || updateUpcomingName;
+  if (updateSheetName && !name)
+    throw new Error('Buyer name is required when a sheet rename option is selected');
+  var sheetName = updateSheetName ? name.toLowerCase().replace(/\p{L}[\p{L}\p{M}]*/gu, function (word) {
     return word.charAt(0).toUpperCase() + word.slice(1);
   }) : '';
-  var updateUpcomingName = body.update_upcoming_name === true;
-  if ((updateGstName || updateUpcomingName) && !name)
-    throw new Error('Buyer name is required when a sheet rename option is selected');
 
   var upValsBefore = up.getDataRange().getValues();
   var iUpcomingName = colOf_(upValsBefore[0], 'Customer name');
@@ -3179,7 +3180,7 @@ function editBill_(body) {
     for (var ux = 1; ux < upValsBefore.length; ux++) {
       if (ux === upcomingNameRow) continue;
       var otherName = String(upValsBefore[ux][iUpcomingName] || '').trim();
-      if (otherName && normName_(otherName) === normName_(name))
+      if (otherName && normName_(otherName) === normName_(sheetName))
         throw new Error('UPCOMING BILLS already contains another customer named "' + name + '". Choose a different name; no changes were saved.');
     }
   }
@@ -3405,11 +3406,11 @@ function editBill_(body) {
     saveBillEditCell_(changes, gst, rowNow, periodColumn, expectedPeriod);
 
     if (updateGstName && columns['Customer Name'] >= 0) {
-      writeGst_('Customer Name', gstName);
+      writeGst_('Customer Name', sheetName);
       gstNameUpdated = true;
     }
     if (updateUpcomingName) {
-      saveBillEditCell_(changes, up, upcomingRow, upName, name);
+      saveBillEditCell_(changes, up, upcomingRow, upName, sheetName);
       upcomingNameUpdated = true;
     }
     if (isLatest && upcomingRow >= 0) {
@@ -3426,7 +3427,7 @@ function editBill_(body) {
       // An invoice name can differ from the name on the account and its other bills.
       var nameAliases = loadCustomerNameAliases_();
       var accountName = nameAliases[normName_(cust)] || nameAliases[normName_(billCust)] || billCust;
-      rememberCustomerRenameAliases_([cust, billCust, oldUpcomingName, gstName], name, docId, accountName);
+      rememberCustomerRenameAliases_([cust, billCust, oldUpcomingName, sheetName], name, docId, accountName);
     }
     SpreadsheetApp.flush();
     oldFiles.forEach(function (file) { retired.push(file); file.setTrashed(true); });
