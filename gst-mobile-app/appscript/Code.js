@@ -3341,10 +3341,6 @@ function editBill_(body) {
             draftText.indexOf(expectedPeriod) < 0) {
           throw new Error('The corrected invoice number, date or bill period could not be verified.');
         }
-        if (buyer) {
-          var printedBuyer = findBillBuyerField_(docSections_(DocumentApp.openById(draftId)), buyer.nw, buyer.field);
-          if (printedBuyer.value !== buyer.nw) throw new Error('The corrected Buyer name could not be verified.');
-        }
       });
   } catch (err) {
     throw new Error('Invoice edit stopped before saving. ' + err.message);
@@ -3552,9 +3548,19 @@ function stageBillDoc_(source, action, pairs, buyer, verify) {
     var draftId = draft.getId();
     if (docText_(draftId) !== source.originalText)
       throw new Error('The working copy does not match the saved customer Doc. Try again after checking the document.');
-    if (buyer) {
-      var buyerField = findBillBuyerField_(docSections_(DocumentApp.openById(draftId)), buyer.old);
-      buyer.field = { path: buyerField.path, line: buyerField.line };
+    var fields = buyer ? [Object.assign({ name: 'Buyer' }, buyer)] : [];
+    var userId = pairs.find(function (pair) { return pair.name === 'User ID'; });
+    if (userId) {
+      if (/[\r\n]/.test(userId.nw)) throw new Error('Enter the User ID on one line.');
+      fields.push(userId);
+      pairs = pairs.filter(function (pair) { return pair !== userId; });
+    }
+    if (fields.length) {
+      var sections = docSections_(DocumentApp.openById(draftId));
+      fields.forEach(function (edit) {
+        var field = findBillField_(sections, edit.name, edit.old);
+        edit.location = { path: field.path, line: field.line };
+      });
     }
     var baselineHash = null;
     try { baselineHash = blobHash_(exportPdf_(draftId)); } catch (err) { /* optional freshness baseline */ }
@@ -3565,11 +3571,16 @@ function stageBillDoc_(source, action, pairs, buyer, verify) {
       replaceTextInDoc_(draftId, oldText, newText);
       replacements.push({ old: oldText, nw: newText });
     });
-    if (buyer) {
+    if (fields.length) {
       var draftDoc = DocumentApp.openById(draftId);
-      applyBillBuyer_(docSections_(draftDoc), buyer);
+      applyBillFields_(docSections_(draftDoc), fields);
       draftDoc.saveAndClose();
-      edit.edited.push('Buyer');
+      var savedSections = docSections_(DocumentApp.openById(draftId));
+      fields.forEach(function (field) {
+        if (findBillField_(savedSections, field.name, field.nw, field.location).value !== field.nw)
+          throw new Error('The corrected ' + field.name + ' could not be verified.');
+        edit.edited.push(field.name);
+      });
     }
     var draftText = docText_(draftId);
     verify(draftId, draftText);
@@ -3577,7 +3588,7 @@ function stageBillDoc_(source, action, pairs, buyer, verify) {
     if (draftText !== source.originalText && baselineHash && blobHash_(blob) === baselineHash)
       throw new Error('The PDF export still contains the previous bill. Try again.');
     return Object.assign(source, {
-      finalText: draftText, replacements: replacements, buyer: buyer, edit: edit, blob: blob
+      finalText: draftText, replacements: replacements, fields: fields, edit: edit, blob: blob
     });
   } finally {
     trashBillCopy_(draft);
@@ -3600,10 +3611,14 @@ function billElementAt_(sections, path) {
   return element;
 }
 
-function findBillBuyerField_(sections, buyerName, location) {
+function findBillField_(sections, fieldName, expected, location) {
   function normalize_(value) { return value.replace(/[\u200B\u200C\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
-  var name = normalize_(buyerName);
-  var named = [], labeled = [], adjacent = [], afterLabel = {}, buyerLabelCells = {}, seenCellContent = {};
+  var name = normalize_(expected);
+  var isBuyer = fieldName === 'Buyer';
+  var labelPattern = isBuyer ? /^\s*Buyer\s*\(\s*Bill\s*to\s*\)\s*[:–-]?\s*/i :
+    /^\s*User\s*id\b[\s:–-]*/i;
+  var named = [], labeled = [], adjacent = [], below = [];
+  var afterLabel = {}, labelCells = {}, seenCellContent = {};
   walkBillElements_(sections, function (element, path) {
     if (element.getType() !== DocumentApp.ElementType.PARAGRAPH) return;
     if (location && String(path) !== String(location.path)) return false;
@@ -3611,11 +3626,12 @@ function findBillBuyerField_(sections, buyerName, location) {
     var parentPath = path.slice(0, -1), parent = parentPath.join('/');
     var inCell = parentPath.length > 2 &&
       billElementAt_(sections, parentPath).getType() === DocumentApp.ElementType.TABLE_CELL;
-    var row = parentPath.slice(0, -1).join('/');
+    var rowIndex = parentPath[parentPath.length - 2];
+    var table = parentPath.slice(0, -2).join('/');
     var cellIndex = parentPath[parentPath.length - 1];
     var offset = 0;
     text.getText().split('\n').forEach(function (line, lineIndex) {
-      var label = line.match(/^\s*Buyer\s*\(\s*Bill\s*to\s*\)\s*[:–-]?\s*/i);
+      var label = line.match(labelPattern);
       var prefix = label ? label[0].length : 0;
       var raw = line.slice(prefix);
       if ((!location || lineIndex === location.line) && normalize_(raw) === name) {
@@ -3623,38 +3639,47 @@ function findBillBuyerField_(sections, buyerName, location) {
           line: lineIndex, value: raw.trim(),
           start: offset + prefix + raw.length - raw.trimStart().length, length: raw.trim().length };
         if (label || afterLabel[parent]) labeled.push(field);
-        else if (inCell && buyerLabelCells[row] === cellIndex - 1 && !seenCellContent[parent]) adjacent.push(field);
-        else named.push(field);
+        else if (inCell && !seenCellContent[parent] &&
+            labelCells[[table, rowIndex, cellIndex - 1].join('/')]) adjacent.push(field);
+        else if (!isBuyer && inCell && !seenCellContent[parent] &&
+            (labelCells[[table, rowIndex - 1, cellIndex].join('/')] ||
+             labelCells[[table, rowIndex - 2, cellIndex].join('/')])) below.push(field);
+        else if (isBuyer || location) named.push(field);
       }
-      if (inCell && label && !raw.trim()) buyerLabelCells[row] = cellIndex;
+      if (inCell && label && !raw.trim()) labelCells[parent] = true;
       if (inCell && line.trim()) seenCellContent[parent] = true;
       if (line.trim()) afterLabel[parent] = !!label && !raw.trim();
       offset += line.length + 1;
     });
     return false;
   });
-  var matches = labeled.length ? labeled : (adjacent.length ? adjacent : named);
-  if (matches.length !== 1) throw new Error('Could not uniquely locate the Buyer name in the Google Doc.');
+  var matches = [labeled, adjacent, below, named].find(function (group) { return group.length; }) || [];
+  if (matches.length !== 1) {
+    var label = isBuyer ? 'Buyer name' : fieldName;
+    throw new Error((location ? 'Could not verify the ' : 'Could not uniquely locate the ') + label + ' in the Google Doc.');
+  }
   return matches[0];
 }
 
-function applyBillBuyer_(sections, buyer) {
-  var field = findBillBuyerField_(sections, buyer.old, buyer.field);
-  var text = field.text;
-  var style = text.getAttributes(field.start);
-  text.insertText(field.start, buyer.nw);
-  var oldStart = field.start + buyer.nw.length;
-  text.deleteText(oldStart, oldStart + field.length - 1);
-  text.setAttributes(field.start, oldStart - 1, style);
+function applyBillFields_(sections, fields) {
+  fields.forEach(function (edit) {
+    var field = findBillField_(sections, edit.name, edit.old, edit.location);
+    var text = field.text;
+    var style = text.getAttributes(field.start);
+    text.insertText(field.start, edit.nw);
+    var oldStart = field.start + edit.nw.length;
+    text.deleteText(oldStart, oldStart + field.length - 1);
+    text.setAttributes(field.start, oldStart - 1, style);
+  });
 }
 
 /** Checkpoint the affected text and its style runs for an in-place rollback. */
-function snapshotBillText_(sections, replacements, buyer) {
+function snapshotBillText_(sections, replacements, fields) {
   var snapshot = [];
-  var buyerField = buyer ? findBillBuyerField_(sections, buyer.old, buyer.field) : null;
+  var paragraphs = new Set(fields.map(function (field) { return String(field.location.path); }));
   walkBillElements_(sections, function (element, path) {
-    if (buyerField && String(path) === String(buyerField.path)) {
-      snapshot.push({ path: path, paragraph: buyerField.element.copy() });
+    if (paragraphs.has(String(path))) {
+      snapshot.push({ path: path, paragraph: element.asParagraph().copy() });
       return false;
     }
     if (element.getType() === DocumentApp.ElementType.TEXT) {
@@ -3707,12 +3732,12 @@ function commitBillDoc_(staged) {
     throw new Error('The saved customer Doc changed while the bill was prepared. The app did not edit it.');
   }
   if (staged.originalText === staged.finalText) return;
-  var snapshot = snapshotBillText_(sections, staged.replacements, staged.buyer);
+  var snapshot = snapshotBillText_(sections, staged.replacements, staged.fields);
   var backup = staged.originalFile.makeCopy('renewal-recovery-' + Date.now());
   var keepBackup = false;
   try {
     staged.replacements.forEach(function (pair) { replaceDocSectionText_(sections, pair.old, pair.nw); });
-    if (staged.buyer) applyBillBuyer_(sections, staged.buyer);
+    applyBillFields_(sections, staged.fields);
     if (docSectionText_(sections) !== staged.finalText)
       throw new Error('The edited document did not match the verified working copy.');
     doc.saveAndClose();
