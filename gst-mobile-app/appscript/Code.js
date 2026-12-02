@@ -3341,7 +3341,10 @@ function editBill_(body) {
             draftText.indexOf(expectedPeriod) < 0) {
           throw new Error('The corrected invoice number, date or bill period could not be verified.');
         }
-        if (buyer) findBillBuyerField_(docSections_(DocumentApp.openById(draftId)), buyer.nw);
+        if (buyer) {
+          var printedBuyer = findBillBuyerField_(docSections_(DocumentApp.openById(draftId)), buyer.nw, buyer.field);
+          if (printedBuyer.value !== buyer.nw) throw new Error('The corrected Buyer name could not be verified.');
+        }
       });
   } catch (err) {
     throw new Error('Invoice edit stopped before saving. ' + err.message);
@@ -3549,6 +3552,10 @@ function stageBillDoc_(source, action, pairs, buyer, verify) {
     var draftId = draft.getId();
     if (docText_(draftId) !== source.originalText)
       throw new Error('The working copy does not match the saved customer Doc. Try again after checking the document.');
+    if (buyer) {
+      var buyerField = findBillBuyerField_(docSections_(DocumentApp.openById(draftId)), buyer.old);
+      buyer.field = { path: buyerField.path, line: buyerField.line };
+    }
     var baselineHash = null;
     try { baselineHash = blobHash_(exportPdf_(draftId)); } catch (err) { /* optional freshness baseline */ }
     var replacements = [];
@@ -3593,36 +3600,46 @@ function billElementAt_(sections, path) {
   return element;
 }
 
-function findBillBuyerField_(sections, buyerName) {
-  function normalize_(value) { return value.replace(/\s+/g, ' ').trim().toLowerCase(); }
+function findBillBuyerField_(sections, buyerName, location) {
+  function normalize_(value) { return value.replace(/[\u200B\u200C\u200D\uFEFF]/g, '').replace(/\s+/g, ' ').trim().toLowerCase(); }
   var name = normalize_(buyerName);
-  var named = [], labeled = [], afterLabel = {};
+  var named = [], labeled = [], adjacent = [], afterLabel = {}, buyerLabelCells = {}, seenCellContent = {};
   walkBillElements_(sections, function (element, path) {
     if (element.getType() !== DocumentApp.ElementType.PARAGRAPH) return;
+    if (location && String(path) !== String(location.path)) return false;
     var text = element.asParagraph().editAsText();
-    var parent = path.slice(0, -1).join('/');
+    var parentPath = path.slice(0, -1), parent = parentPath.join('/');
+    var inCell = parentPath.length > 2 &&
+      billElementAt_(sections, parentPath).getType() === DocumentApp.ElementType.TABLE_CELL;
+    var row = parentPath.slice(0, -1).join('/');
+    var cellIndex = parentPath[parentPath.length - 1];
     var offset = 0;
-    text.getText().split('\n').forEach(function (line) {
+    text.getText().split('\n').forEach(function (line, lineIndex) {
       var label = line.match(/^\s*Buyer\s*\(\s*Bill\s*to\s*\)\s*[:–-]?\s*/i);
       var prefix = label ? label[0].length : 0;
       var raw = line.slice(prefix);
-      if (normalize_(raw) === name) {
+      if ((!location || lineIndex === location.line) && normalize_(raw) === name) {
         var field = { element: element.asParagraph(), path: path, text: text,
+          line: lineIndex, value: raw.trim(),
           start: offset + prefix + raw.length - raw.trimStart().length, length: raw.trim().length };
-        (label || afterLabel[parent] ? labeled : named).push(field);
+        if (label || afterLabel[parent]) labeled.push(field);
+        else if (inCell && buyerLabelCells[row] === cellIndex - 1 && !seenCellContent[parent]) adjacent.push(field);
+        else named.push(field);
       }
+      if (inCell && label && !raw.trim()) buyerLabelCells[row] = cellIndex;
+      if (inCell && line.trim()) seenCellContent[parent] = true;
       if (line.trim()) afterLabel[parent] = !!label && !raw.trim();
       offset += line.length + 1;
     });
     return false;
   });
-  var matches = labeled.length ? labeled : named;
+  var matches = labeled.length ? labeled : (adjacent.length ? adjacent : named);
   if (matches.length !== 1) throw new Error('Could not uniquely locate the Buyer name in the Google Doc.');
   return matches[0];
 }
 
 function applyBillBuyer_(sections, buyer) {
-  var field = findBillBuyerField_(sections, buyer.old);
+  var field = findBillBuyerField_(sections, buyer.old, buyer.field);
   var text = field.text;
   var style = text.getAttributes(field.start);
   text.insertText(field.start, buyer.nw);
@@ -3634,7 +3651,7 @@ function applyBillBuyer_(sections, buyer) {
 /** Checkpoint the affected text and its style runs for an in-place rollback. */
 function snapshotBillText_(sections, replacements, buyer) {
   var snapshot = [];
-  var buyerField = buyer ? findBillBuyerField_(sections, buyer.old) : null;
+  var buyerField = buyer ? findBillBuyerField_(sections, buyer.old, buyer.field) : null;
   walkBillElements_(sections, function (element, path) {
     if (buyerField && String(path) === String(buyerField.path)) {
       snapshot.push({ path: path, paragraph: buyerField.element.copy() });
