@@ -3147,6 +3147,9 @@ function editBill_(body) {
   if (row < 0) throw new Error('no GST RECORDS row with invoice ' + inv + ' for ' + cust);
   var billCust = String(gstVals[row][gCols['Customer Name']] || '').trim();
   var updateGstName = body.update_gst_name === true;
+  var gstName = updateGstName ? name.toLowerCase().replace(/\p{L}[\p{L}\p{M}]*/gu, function (word) {
+    return word.charAt(0).toUpperCase() + word.slice(1);
+  }) : '';
   var updateUpcomingName = body.update_upcoming_name === true;
   if ((updateGstName || updateUpcomingName) && !name)
     throw new Error('Buyer name is required when a sheet rename option is selected');
@@ -3397,12 +3400,8 @@ function editBill_(body) {
     saveBillEditCell_(changes, gst, rowNow, periodColumn, expectedPeriod);
 
     if (updateGstName && columns['Customer Name'] >= 0) {
-      for (var gr = 1; gr < gstNow.length; gr++) {
-        if (String(gstNow[gr][columns['Customer Name']] || '').trim() === billCust) {
-          saveBillEditCell_(changes, gst, gr, columns['Customer Name'], name);
-          gstNameUpdated = true;
-        }
-      }
+      writeGst_('Customer Name', gstName);
+      gstNameUpdated = true;
     }
     if (updateUpcomingName) {
       saveBillEditCell_(changes, up, upcomingRow, upName, name);
@@ -3419,7 +3418,10 @@ function editBill_(body) {
       ['CUSTOMER_FOLDER_ALIASES', 'CUSTOMER_NAME_ALIASES', 'DOCS_MAP', 'DOCS_MAP_MANUAL'].forEach(function (key) {
         aliasesBefore[key] = PROPS.getProperty(key);
       });
-      rememberCustomerRenameAliases_([cust, billCust, oldUpcomingName], name, docId, updateGstName ? name : billCust);
+      // An invoice name can differ from the name on the account and its other bills.
+      var nameAliases = loadCustomerNameAliases_();
+      var accountName = nameAliases[normName_(cust)] || nameAliases[normName_(billCust)] || billCust;
+      rememberCustomerRenameAliases_([cust, billCust, oldUpcomingName, gstName], name, docId, accountName);
     }
     SpreadsheetApp.flush();
     oldFiles.forEach(function (file) { retired.push(file); file.setTrashed(true); });
