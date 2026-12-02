@@ -1448,14 +1448,15 @@ function renderBillForm(app, params) {
   api('bill_prefill', { customer: c.name }).then(function (res) {
     return {
       desc: (res && res.desc) || fallbackDesc,
-      userid: (res && res.userid) || c.userid || ''
+      userid: (res && res.userid) || c.userid || '',
+      address: (res && res.address) || c.address || ''
     };
   }).catch(function () {
-    return { desc: fallbackDesc, userid: c.userid || '' }; // offline / Doc read failed
+    return { desc: fallbackDesc, userid: c.userid || '', address: c.address || '' }; // offline / Doc read failed
   }).then(function (prefill) {
     var loading = $('#billloading');
     if (!loading || loading.dataset.token !== token) return;   // navigated away
-    drawBillForm_(app, c, prefill.desc, prefill.userid);
+    drawBillForm_(app, c, prefill.desc, prefill.userid, prefill.address);
   });
 }
 
@@ -1472,7 +1473,7 @@ function updateRenewalDescriptionDuration_(text, months) {
     text.slice(match.index + match[0].length);
 }
 
-function drawBillForm_(app, c, defDesc, defUserId) {
+function drawBillForm_(app, c, defDesc, defUserId, defAddress) {
   var last = c.last_invoice;
   var defMonths = parseDurationText(c.duration) || 12;
   var defAmount = last && last.amount > 0 ? last.amount : '';
@@ -1511,7 +1512,7 @@ function drawBillForm_(app, c, defDesc, defUserId) {
     '<div class="field"><label for="f_userid">User id</label><input id="f_userid" value="' + esc(defUserId || c.userid || '') + '" placeholder="e.g. HINDUSTAN"></div>' +
     '</div>' +
     '<div class="field"><label for="f_address">Buyer address (printed on bill)</label>' +
-    '<textarea id="f_address" placeholder="Street, area, Pune - PIN">' + esc(c.address || '') + '</textarea></div>' +
+    '<textarea id="f_address" placeholder="Street, area, Pune - PIN">' + esc(defAddress) + '</textarea></div>' +
     '</div>' +
 
     '<div class="card"><h3 class="form-section">Invoice date</h3>' +
