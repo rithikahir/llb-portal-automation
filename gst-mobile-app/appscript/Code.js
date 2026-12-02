@@ -922,9 +922,7 @@ function billCustomerLocked_(body) {
 
   // --- buyer extras (read now, written to the sheet only after PDF OK) -----
   var address = String(body.address || '').trim();
-  if (!address && iAddr >= 0) address = String(upVals[row][iAddr] || '').trim();
   var userid = String(body.userid || '').trim();
-  if (!userid && iUser >= 0) userid = String(upVals[row][iUser] || '').trim();
 
   // Prepare and verify the invoice on a working copy before writing live data.
   var bill = {
@@ -948,6 +946,8 @@ function billCustomerLocked_(body) {
     throw new Error('Renewal stopped before saving. ' + String(err && err.message || err));
   }
   desc = staged.description;
+  address = staged.address;
+  userid = staged.userid;
 
   var gCols = {};
   GST_COLUMNS.forEach(function (c) { gCols[c] = colOf_(gstVals[0], c); });
@@ -2322,8 +2322,8 @@ function buyerAddressInDoc_(docId) {
   var roots = [doc.getBody(), doc.getHeader(), doc.getFooter()];
 
   function extractAddress_(value, includesBuyerLabel) {
-    var lines = String(value || '').replace(/\u00A0/g, ' ').split(/\r?\n/)
-      .map(function (line) { return line.replace(/\s+/g, ' ').trim(); })
+    var lines = String(value || '').split(/\r?\n/)
+      .map(function (line) { return line.trim(); })
       .filter(Boolean);
     if (!lines.length) return '';
 
@@ -2333,7 +2333,7 @@ function buyerAddressInDoc_(docId) {
         if (/Buyer\s*\(\s*Bill\s*to\s*\)/i.test(lines[i])) { labelIndex = i; break; }
       }
       if (labelIndex < 0) return '';
-      var sameLine = lines[labelIndex].replace(/.*Buyer\s*\(\s*Bill\s*to\s*\)\s*/i, '').trim();
+      var sameLine = lines[labelIndex].replace(/.*Buyer\s*\(\s*Bill\s*to\s*\)[\s:\u2013-]*/i, '').trim();
       lines = (sameLine ? [sameLine] : []).concat(lines.slice(labelIndex + 1));
     }
 
@@ -2396,6 +2396,10 @@ function buyerAddressInDoc_(docId) {
     if (result) return result;
   }
   return extractAddress_(docText_(docId), true);
+}
+
+function normalizeBuyerAddress_(value) {
+  return String(value || '').replace(/\s+/g, ' ').trim();
 }
 
 function formatInvoiceDateLike_(date, sample) {
@@ -2488,7 +2492,7 @@ function replaceDesc_(docId, oldDesc, newDesc, writeText) {
   });
   var after = docText_(docId);
   var expectedLines = newLines.length > oldLines.length
-    ? [newLines.slice(oldLines.length - 1).join(' ')]
+    ? newLines.slice(0, oldLines.length - 1).concat(newLines.slice(oldLines.length - 1).join(' '))
     : newLines;
   var absent = expectedLines.filter(function (line) { return line && after.indexOf(line) < 0; });
   if (absent.length) {
@@ -2797,15 +2801,16 @@ function docDescBlock_(text) {
  *  body: { customer } */
 function billPrefill_(body) {
   var cust = String(body.customer || '').trim();
-  var desc = '', userid = '';
+  var desc = '', userid = '', address = '';
   var docId = customerDocId_(cust);
   if (docId) {
     try {
       desc = docDescBlock_(docText_(docId));
       userid = userIdInDoc_(docId);
+      address = buyerAddressInDoc_(docId);
     } catch (e) { /* doc read failed; caller retains any legacy fallback */ }
   }
-  return { ok: true, customer: cust, desc: desc, userid: userid };
+  return { ok: true, customer: cust, desc: desc, userid: userid, address: address };
 }
 
 /** bill_edit_prefill: everything the edit-bill form needs for ONE existing
@@ -3516,9 +3521,18 @@ function stageRenewalDoc_(custName, last, oldExp, lastMonths, bill) {
   if (!dateText) {
     throw new Error('Invoice Date label/value could not be located in the customer Google Doc table. The document was not changed and GST RECORDS was not updated.');
   }
+  var currentDocAddress = buyerAddressInDoc_(docId);
+  if (bill.address && !currentDocAddress)
+    throw new Error('Could not locate the existing Buyer address in the saved customer Google Doc.');
+  var addressChanged = bill.address &&
+    normalizeBuyerAddress_(bill.address) !== normalizeBuyerAddress_(currentDocAddress);
+  if (addressChanged) pairs.push({ name: 'Address', old: currentDocAddress, nw: bill.address });
+
   var currentDocUserId = userIdInDoc_(docId);
-  var desiredUserId = String(bill.userid || currentDocUserId || '').trim();
-  if (currentDocUserId && desiredUserId && currentDocUserId !== desiredUserId) {
+  if (bill.userid && !currentDocUserId)
+    throw new Error('Could not locate the existing User ID in the saved customer Google Doc.');
+  var desiredUserId = bill.userid || currentDocUserId;
+  if (desiredUserId !== currentDocUserId) {
     pairs.push({ name: 'User ID', old: currentDocUserId, nw: desiredUserId, warn: true });
   }
   pairs.forEach(function (p) {
@@ -3539,8 +3553,12 @@ function stageRenewalDoc_(custName, last, oldExp, lastMonths, bill) {
           draftText.indexOf(bill.periodStart + ' to ' + bill.periodEnd) < 0) {
         throw new Error('The invoice number, date or billing period could not be verified in the working copy.');
       }
+      if (addressChanged && normalizeBuyerAddress_(buyerAddressInDoc_(draftId)) !== normalizeBuyerAddress_(bill.address))
+        throw new Error('The updated Buyer address could not be verified in the working copy.');
     });
   staged.description = description;
+  staged.address = bill.address || currentDocAddress;
+  staged.userid = desiredUserId;
   return staged;
 }
 
