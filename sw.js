@@ -1,6 +1,6 @@
 /* GST Bill Manager — service worker (app shell cache) */
 'use strict';
-var CACHE = 'gst-bills-v43';
+var CACHE = 'gst-bills-v44';
 var ASSETS = [
   './',
   './index.html',

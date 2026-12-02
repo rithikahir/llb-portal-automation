@@ -1163,7 +1163,7 @@ function renderBillEdit(app, params) {
         '<div class="card">' +
         '<div style="font-weight:700;margin-bottom:6px">Where should the updated buyer name be saved?</div>' +
         '<label style="display:flex;align-items:flex-start;gap:8px;padding:6px 0"><input id="e_update_gst_name" type="checkbox" style="width:18px;height:18px;margin-top:2px">' +
-        '<span><b>Also update GST RECORDS</b><span class="small" style="display:block">Rename this customer in the Customer Name column for their invoice records.</span></span></label>' +
+        '<span><b>Also update GST RECORDS</b><span class="small" style="display:block">Update the Customer Name in title case for this invoice only.</span></span></label>' +
         '<label style="display:flex;align-items:flex-start;gap:8px;padding:6px 0"><input id="e_update_upcoming_name" type="checkbox" style="width:18px;height:18px;margin-top:2px">' +
         '<span><b>Also update UPCOMING BILLS</b><span class="small" style="display:block">Rename the customer in the upcoming-bill list.</span></span></label>' +
         '<div class="small">Both options are off by default. When neither is selected, the name changes only in the Google Doc and the regenerated PDF.</div>' +
@@ -1244,7 +1244,7 @@ function renderBillEdit(app, params) {
             'Invoice date: ' + body.invoice_date + '\n' +
             'Period: ' + body.period_start + ' → ' + body.period_end + '\n' +
             'Amount: ' + money(body.amount) + ' → total ' + money(tot) + '\n' +
-            'GST RECORDS name update: ' + (body.update_gst_name ? 'Yes' : 'No') + '\n' +
+            'GST RECORDS name update for this invoice: ' + (body.update_gst_name ? 'Yes' : 'No') + '\n' +
             'UPCOMING BILLS name update: ' + (body.update_upcoming_name ? 'Yes' : 'No') + '\n\n' +
             'The Google Doc and the archived PDF for THIS bill are updated.' +
             (pf.is_latest ? ' Expiry moves to the new period end.' :
@@ -1253,7 +1253,7 @@ function renderBillEdit(app, params) {
         api('edit_bill', body).then(function (res) {
           busy(false);
           toast('Bill updated ✓ ' + res.invoice_no +
-            (res.gst_name_updated ? ' · GST RECORDS renamed' : '') +
+            (res.gst_name_updated ? ' · GST RECORDS invoice name updated' : '') +
             (res.upcoming_name_updated ? ' · UPCOMING BILLS renamed' : ''));
           back(); back();               // editor + detail screen both refresh
           refreshData(false);
